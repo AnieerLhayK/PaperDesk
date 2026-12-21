@@ -1,0 +1,181 @@
+const fs = require("node:fs"),
+  path = require("node:path"),
+  assert = require("node:assert/strict");
+const { DatabaseSync } = require("node:sqlite");
+const { _electron } = require("playwright-core");
+const project = path.resolve(__dirname, "..");
+fs.mkdirSync(path.join(project, "tmp"), { recursive: true });
+const dir = fs.mkdtempSync(path.join(project, "tmp", "library-ui-"));
+const dbDir = path.join(dir, "tmp", "test", "Library");
+fs.mkdirSync(dbDir, { recursive: true });
+const db = new DatabaseSync(path.join(dbDir, "paperdesk.db"));
+db.exec("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+const save = (key, obj) =>
+  db.prepare("INSERT INTO kv VALUES (?,?)").run(key, JSON.stringify(obj));
+const cats = [
+  "通信",
+  "深度学习",
+  "通信/通感一体化 ISAC",
+  "数学与优化",
+  "通信/智能通信",
+  "待分类",
+  "通信/智能通信/信道估计",
+];
+save("prefs", {
+  cats,
+  paused: true,
+  auto: false,
+  theme: "light",
+  consent: false,
+});
+for (let i = 0; i < 5; i++) {
+  let id = String(i + 1).padStart(64, "0");
+  save(id, {
+    id,
+    category: "待分类",
+    title:
+      i === 1
+        ? "Random Forests"
+        : "Channel measurements in wireless sensor networks and design of next-generation multi-antenna communication systems " +
+          i,
+    tags: [],
+    author: "",
+    page: 1,
+    lang: "英文",
+    added: 10 - i,
+    status: i === 1 ? 1 : 0,
+    total: 28,
+    translations: {},
+    pages: ["sample"],
+    local: true,
+  });
+}
+db.close();
+for (const name of [
+  "main.cjs",
+  "papers.cjs",
+  "ai.cjs",
+  "providers.cjs",
+  "reading.cjs",
+  "preload.cjs",
+  "package.json",
+])
+  fs.copyFileSync(path.join(project, name), path.join(dir, name));
+fs.cpSync(path.join(project, "ui"), path.join(dir, "ui"), { recursive: true });
+fs.symlinkSync(
+  path.join(project, "node_modules"),
+  path.join(dir, "node_modules"),
+  "junction",
+);
+(async () => {
+  let app;
+  try {
+    app = await _electron.launch({
+      args: [dir, "--paperdesk-test"],
+      timeout: 16000,
+    });
+    const w = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(
+        false,
+      ),
+    );
+    w.setDefaultTimeout(14000);
+    w.on("pageerror", (err) => console.error(err));
+    await w.waitForSelector(".item[data-id]");
+    const metrics = () =>
+      w.evaluate(() => {
+        const el = document.querySelector("#shelf");
+        return {
+          top: el.scrollTop,
+          max: el.scrollHeight - el.clientHeight,
+          bottom: el.getBoundingClientRect().bottom,
+          viewport: innerHeight,
+          last: document
+            .querySelector(".item:last-child")
+            .getBoundingClientRect().bottom,
+        };
+      });
+    const wheel = async (delta) => {
+      const before = await metrics();
+      const target = Math.min(before.max, Math.max(0, before.top + delta));
+      await w.mouse.move(660, 530);
+      await w.mouse.wheel(0, delta);
+      await w.waitForFunction(
+        (t) => Math.abs(document.querySelector("#shelf").scrollTop - t) < 1,
+        target,
+        { polling: 50 },
+      );
+      return metrics();
+    };
+    const edit = w.locator("[data-do=edit]").nth(1);
+    for (const [width, height] of [
+      [1440, 890],
+      [1040, 680],
+    ]) {
+      await app.evaluate(
+        ({ BrowserWindow }, size) =>
+          BrowserWindow.getAllWindows()[0].setContentSize(...size),
+        [width, height],
+      );
+      await w.waitForTimeout(200);
+      const start = await metrics(),
+        small = await wheel(12),
+        end = await wheel(2100);
+      console.log({ start, small, end });
+      {
+        assert.equal(start.bottom, start.viewport);
+        assert(small.top > 0);
+        assert(
+          end.top > small.top &&
+            Math.abs(end.top - end.max) < 1 &&
+            end.last <= end.bottom,
+        );
+        assert.equal((await wheel(-2100)).top, 0);
+      }
+    }
+    const paths = await w
+      .locator("[data-cat]")
+      .evaluateAll((els) => els.map((el) => el.dataset.cat));
+    await w.locator("[data-do=fold]").first().click();
+    await edit.click();
+    const select = w.locator("#fcategory");
+    console.log(
+      "category control:",
+      await select.evaluate((el) => [
+        el.tagName,
+        el.value,
+        Array.from(el.options || [], (o) => o.value),
+      ]),
+    );
+    assert.equal(paths.length, cats.length);
+    assert.deepEqual(
+      await select.evaluate((el) =>
+        Array.from(el.options, (o) => o.value).filter(Boolean),
+      ),
+      paths,
+    );
+    assert.equal(await select.inputValue(), "待分类");
+    const target = "通信/智能通信/信道估计";
+    await select.selectOption(target);
+    await w.click("[data-do=save]");
+    await w.waitForSelector("dialog:not([open])", { state: "attached" });
+    await edit.click();
+    assert.equal(await select.inputValue(), target);
+    await select.selectOption("");
+    await w.fill("#newCategory", "深度学习/图模型");
+    await w.click("[data-do=save]");
+    await w.waitForSelector('[data-cat="深度学习/图模型"]');
+    await edit.click();
+    assert.equal(await select.inputValue(), "深度学习/图模型");
+    console.log(
+      "PASS: dropdown order, collapsed subfolders, save, reopen and scroll",
+    );
+  } finally {
+    if (app) await app.close();
+    fs.unlinkSync(path.join(dir, "node_modules"));
+  }
+})().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

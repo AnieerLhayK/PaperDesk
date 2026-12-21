@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-src 'none';"
+    />
+    <title>PaperDesk · 论文阅读工作台</title>
+    <link rel="stylesheet" href="../node_modules/katex/dist/katex.min.css" />
+    <link
+      rel="stylesheet"
+      href="../node_modules/pdfjs-dist/web/pdf_viewer.css"
+    />
+    <link rel="stylesheet" href="./style.css" />
+    <script src="../node_modules/lucide/dist/umd/lucide.min.js"></script>
+    <script src="../node_modules/dompurify/dist/purify.min.js"></script>
+    <script src="../node_modules/marked/lib/marked.umd.js"></script>
+    <script src="../node_modules/katex/dist/katex.min.js"></script>
+    <script src="../node_modules/katex/dist/contrib/auto-render.min.js"></script>
+  </head>
+  <body>
+    <div id="library">
+      <aside>
+        <div class="brand">
+          <div><i data-lucide="book-open"></i></div>
+          PaperDesk
+        </div>
+        <nav id="nav"></nav>
+        <div class="row label">
+          研究方向<button data-do="folder" title="新建分类">
+            <i data-lucide="plus"></i>
+          </button>
+        </div>
+        <div id="folders"></div>
+        <footer id="bottom"></footer>
+      </aside>
+      <main>
+        <header class="row">
+          <label class="search row"
+            ><i data-lucide="search"></i
+            ><input
+              id="query"
+              placeholder="搜索题名、作者、正文、笔记…"
+              autocomplete="off"
+            /><kbd>Ctrl K</kbd></label
+          >
+          <div class="space"></div>
+          <button
+            id="globalModel"
+            data-do="globalModel"
+            title="全局 AI 模型"
+          ></button>
+          <button class="active" data-do="finder" title="按描述查找论文">
+            <i data-lucide="sparkles"></i>AI 找论文</button
+          ><button data-do="tasks" id="tasks"></button>
+          <button class="primary" data-do="add">
+            <i data-lucide="plus"></i>添加论文
+          </button>
+        </header>
+        <section id="shelf"></section>
+      </main>
+    </div>
+    <div id="reader" hidden>
+      <header class="row" id="rTop"></header>
+      <div class="reading">
+        <div id="outline"></div>
+        <div class="center">
+          <div id="modes" class="row"></div>
+          <div id="paper"></div>
+          <div id="pages" class="row"></div>
+        </div>
+        <div
+          id="assistantDivider"
+          role="separator"
+          tabindex="0"
+          aria-label="调整论文助手宽度"
+          aria-orientation="vertical"
+        ></div>
+        <div id="assistant">
+          <div id="sideTabs" class="row"></div>
+          <div id="modelBar">
+            <div class="row">
+              <select id="chatModel" aria-label="问答模型"></select>
+              <select
+                id="chatLevel"
+                aria-label="推理强度"
+                title="推理强度"
+              ></select>
+              <button data-do="api" title="配置 API" aria-label="配置 API">
+                <i data-lucide="key-round"></i>API
+              </button>
+            </div>
+            <div class="row">
+              <small id="modelHint" class="clip"></small>
+              <div class="space"></div>
+              <button data-do="refreshModels" title="同步 Codex 模型">
+                <i data-lucide="refresh-cw"></i>
+              </button>
+            </div>
+          </div>
+          <div id="discussion"></div>
+          <div id="compose">
+            <div id="quoted"></div>
+            <textarea
+              id="question"
+              rows="3"
+              placeholder="问问这篇论文…"
+            ></textarea>
+            <div class="row">
+              <small id="scope"></small>
+              <div class="space"></div>
+              <button class="primary" data-do="send" title="发送问题">
+                <i data-lucide="arrow-up"></i>
+              </button>
+            </div>
+          </div>
+          <div id="saveBar" hidden class="row">
+            <small id="saved"></small
+            ><button id="sideNoteEdit" data-do="sideNoteEdit" hidden>
+              编辑</button
+            ><button id="sideFull" data-do="fullNote" hidden>整页</button>
+            <div class="space"></div>
+            <button data-do="readingFiles" title="查看本地阅读资料">
+              <i data-lucide="folder-open"></i>阅读资料
+            </button>
+          </div>
+          <textarea
+            id="notes"
+            hidden
+            placeholder="写下想法、待验证的假设或复现步骤…"
+          ></textarea>
+        </div>
+      </div>
+    </div>
+    <dialog id="modal"></dialog>
+    <div id="toast" hidden></div>
+    <div id="drag" hidden>松开以导入 PDF</div>
+    <div id="selection" class="row" hidden></div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
