@@ -94,7 +94,8 @@
             <div class="row">
               <small id="modelHint" class="clip"></small>
               <div class="space"></div>
-              <button data-do="refreshModels" title="同步 Codex 模型">
+              <button data-do="accounts" id="switchChat">Switch</button
+              ><button data-do="refreshModels" title="同步 Codex 模型">
                 <i data-lucide="refresh-cw"></i>
               </button>
             </div>
@@ -102,10 +103,11 @@
           <div id="discussion"></div>
           <div id="compose">
             <div id="quoted"></div>
+            <div id="attachments"></div>
             <textarea
               id="question"
               rows="3"
-              placeholder="问问这篇论文…"
+              placeholder="问问这篇论文，可用 Ctrl+V 粘贴截图…"
             ></textarea>
             <div class="row">
               <small id="scope"></small>

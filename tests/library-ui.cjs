@@ -55,10 +55,13 @@ for (const name of [
   "main.cjs",
   "papers.cjs",
   "ai.cjs",
+  "figures.cjs",
+  "figure_layout.py",
   "providers.cjs",
   "reading.cjs",
   "preload.cjs",
   "package.json",
+  "finder.cjs",
 ])
   fs.copyFileSync(path.join(project, name), path.join(dir, name));
 fs.cpSync(path.join(project, "ui"), path.join(dir, "ui"), { recursive: true });

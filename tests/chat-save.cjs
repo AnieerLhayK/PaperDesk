@@ -16,6 +16,8 @@ for (const file of [
   "preload.cjs",
   "papers.cjs",
   "ai.cjs",
+  "figures.cjs",
+  "figure_layout.py",
   "finder.cjs",
 ])
   fs.copyFileSync(path.join(root, file), path.join(dir, file));
@@ -28,7 +30,7 @@ fs.symlinkSync(
 fs.appendFileSync(
   path.join(dir, "ai.cjs"),
   [
-    "const realAsk=module.exports.ask;",
+    'module.exports.profile = id => require("path").join(__dirname,"fixture-"+id);',
     "module.exports.status=()=> 'ChatGPT 已登录';",
     "module.exports.ask=async(prompt,cwd,img,route,signal)=>{if(prompt.includes('候选：'))return JSON.stringify({answer:'找到一篇',matches:[{id:1,reason:'two antennas'}]});if(prompt.includes('整理同一篇'))return '## 合并后的笔记\\n\\n旧笔记与新观点，公式 $x^2$';if(prompt.includes('依据论文用中文回答'))return route.model+' '+route.effort;if(prompt.includes('严格 JSON'))return JSON.stringify({summary:'模拟精读摘要'});if(prompt.includes('第2页')&&!require('fs').existsSync('" +
       path.join(dir, "continue").replaceAll("\\", "/") +
@@ -37,19 +39,37 @@ fs.appendFileSync(
       "')){clearInterval(t);resolve('模拟译文2')}},100);signal.addEventListener('abort',()=>{clearInterval(t);reject(Error('interrupted'))},{once:true})});return '模拟译文'+(prompt.includes('第2页')?'2':'1')};",
   ].join("\n"),
 );
-const testConfig = path.join(dir, "codex-fixture");
-fs.mkdirSync(testConfig);
-fs.writeFileSync(
-  path.join(testConfig, "config.toml"),
-  'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\n',
-);
-const providerFile = path.join(dir, "providers.cjs");
-fs.writeFileSync(
-  providerFile,
-  fs
-    .readFileSync(providerFile, "utf8")
-    .replace('path.join(os.homedir(), ".codex")', JSON.stringify(testConfig)),
-);
+for (const id of ["main", "small"]) {
+  const fixture = path.join(dir, "fixture-" + id);
+  fs.mkdirSync(fixture);
+  fs.writeFileSync(
+    path.join(fixture, "config.toml"),
+    'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\n',
+  );
+}
+if (process.argv.includes("--attachments")) {
+  const main = path.join(dir, "main.cjs");
+  fs.writeFileSync(
+    main,
+    fs
+      .readFileSync(main, "utf8")
+      .replace(
+        'case "info":',
+        'case "info": if(p)return {...p,figures:{1:[{label:1,rect:[0,0,0.8,0.3]}]},translations:{...p.translations,1:"实验结果\\n[[FIG:1]]\\n图 1. 样例"}};',
+      ),
+  );
+  fs.appendFileSync(
+    path.join(dir, "ai.cjs"),
+    `\nconst mockAsk=module.exports.ask;
+  module.exports.ask=async(prompt,cwd,img,route,signal)=>{
+    if(img){
+      if(route.account==="main")throw Error("已到用量上限");
+      return [route.account,img.length,prompt.includes("实验结果")&&prompt.includes("附件 1：图 1")].join(":");
+    }
+    return mockAsk(prompt,cwd,img,route,signal);
+  };`,
+  );
+}
 let app, w;
 const errors = [];
 async function until(test) {
@@ -187,6 +207,73 @@ function mockServer() {
     console.log(await w.innerText("#matches"));
     await click("found");
     await w.waitForSelector(".textLayer span");
+    if (process.argv.includes("--attachments")) {
+      await click("mode", 1);
+      await w.locator("[data-figure]").first().click({ button: "right" });
+      await click("addFigure");
+      await w.waitForSelector(".attachment img");
+      assert(
+        await w.evaluate(
+          () => document.querySelector(".attachment img").naturalWidth >= 1300,
+        ),
+      );
+      await click("removeImage");
+      await w.evaluate(() => {
+        const range = document.createRange();
+        range.selectNodeContents(
+          document.querySelector("#translationPage .md"),
+        );
+        getSelection().removeAllRanges();
+        getSelection().addRange(range);
+      });
+      await w
+        .locator("#paper")
+        .dispatchEvent("mouseup", { clientX: 400, clientY: 230 });
+      await click("quote");
+      await w.waitForSelector(".attachment img");
+      await w.evaluate(async () => {
+        const c = document.createElement("canvas");
+        const data = new DataTransfer();
+        data.items.add(
+          new File(
+            [await new Promise((resolve) => c.toBlob(resolve))],
+            "test.png",
+            { type: "image/png" },
+          ),
+        );
+        document
+          .querySelector("#question")
+          .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data }));
+      });
+      await w.waitForFunction(
+        () => document.querySelectorAll(".attachment").length === 2,
+      );
+      await w.fill("#question", "图文测试");
+      await click("send");
+      await click("switchAccount", "small");
+      await until(async () => {
+        const s = await desk.call("state");
+        return (
+          s.account === "small" &&
+          (await desk.call("info", { id: s.list[0].id })).chat.length > 0
+        );
+      });
+      assert.equal((await get()).chat[0].a, "small:2:true");
+      fs.writeFileSync(path.join(dir, "continue"), "ok");
+      await until(async () => !(await desk.call("state")).jobs.length);
+      assert.equal((await get()).translations[2].trim(), "模拟译文2");
+      await app.close();
+      await launch();
+      assert.equal(
+        await w.evaluate(async () => (await desk.call("state")).account),
+        "small",
+      );
+      assert.deepEqual(errors, []);
+      console.log(
+        "image selection, paste, quota switch, resume and restart passed",
+      );
+      return;
+    }
     await click("next");
     await click("mode", 1);
     await w.waitForSelector(".jobInfo");

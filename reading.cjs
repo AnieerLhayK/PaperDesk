@@ -29,7 +29,19 @@ function mirror(lib, p, part) {
   if ((!part || part === "摘要") && p.summary) save("摘要", p.summary);
   if ((!part || part === "翻译") && Object.keys(p.translations || {}).length) {
     const content = Object.entries(p.translations)
-      .map(([page, text]) => "## 第 " + page + " 页\n\n" + text)
+      .map(
+        ([page, text]) =>
+          "## 第 " +
+          page +
+          " 页\n\n" +
+          text.replace(/\[\[FIG:(\d+)\]\]/g, (_, label) => {
+            const image = "figures/figure-" + label + ".png";
+            return /^(0|[1-9]\d*)$/.test(label) &&
+              fs.existsSync(path.join(dir, image))
+              ? "![图 " + label + "](" + image + ")"
+              : "> 图 " + label + "可在工作台打开。";
+          }),
+      )
       .join("\n\n");
     save("中文译文", content);
   }

@@ -4,6 +4,7 @@ const fs = require("fs"),
   { DatabaseSync } = require("node:sqlite");
 const ai = require("./ai.cjs"),
   papers = require("./papers.cjs");
+const maintenance = process.argv.includes("--apply-translation-updates");
 const test = process.argv.includes("--paperdesk-test"),
   root = test ? path.join(__dirname, "tmp/test") : __dirname;
 const here = (...s) => path.join(root, ...s),
@@ -30,8 +31,8 @@ let win,
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (win) {
+  app.on("second-instance", (_, argv) => {
+    if (win && !argv.includes("--apply-translation-updates")) {
       win.restore();
       win.show();
       win.focus();
@@ -42,7 +43,7 @@ if (!app.requestSingleInstanceLock()) {
     .then(open)
     .catch((e) => {
       fs.writeFileSync(here("error.log"), e.stack);
-      dialog.showErrorBox("PaperDesk", e.message);
+      if (!maintenance) dialog.showErrorBox("PaperDesk", e.message);
       app.quit();
     });
 }
@@ -53,10 +54,18 @@ app.on("before-quit", () => {
 });
 app.on("window-all-closed", () => app.quit());
 const reading = require("./reading.cjs");
+const figureLayout = require("./figures.cjs");
 const { randomUUID } = require("node:crypto");
+const account = () => prefs?.account || "main";
+const accounts = () => ({
+  main: "GPT 大号",
+  small: "GPT 小号",
+  ...prefs.extraAccounts,
+});
 const providers = require("./providers.cjs").create(
   root,
   require("electron").safeStorage,
+  () => require("./providers.cjs").desktop(ai.profile(account())),
 );
 let external;
 function stopRequest() {
@@ -86,6 +95,15 @@ async function open() {
   delete all.prefs;
   delete all.jobs;
   docs = all;
+  figureLayout.stageUpdates(lib, docs, jobs, (paper) => {
+    save(paper);
+    syncReading(paper, "翻译");
+  });
+  if (maintenance) {
+    db.close();
+    app.quit();
+    return;
+  }
   for (const paper of Object.values(docs)) {
     const marks = cleanMarks(paper.marks);
     if (JSON.stringify(marks) !== JSON.stringify(paper.marks)) {
@@ -94,11 +112,12 @@ async function open() {
     }
     syncReading(paper);
   }
-  auth = ai.status(cwd);
+  auth = ai.status(cwd, account());
   const route = currentRoute();
   if (route) migrateQueue(route);
   win = new BrowserWindow({
     title: "PaperDesk",
+
     width: 1450,
     height: 928,
     minWidth: 1000,
@@ -131,6 +150,7 @@ async function open() {
   win.loadFile(path.join(__dirname, "ui/index.html"));
   pump();
 }
+
 function set(k, v) {
   db.prepare("INSERT OR REPLACE INTO kv VALUES(?,?)").run(k, JSON.stringify(v));
 }
@@ -364,10 +384,24 @@ function reportModelChange(previous, route) {
   save();
   pump();
 }
-function askRoute(route, prompt, image, signal) {
-  return route.provider === "codex"
-    ? ai.ask(prompt, cwd, image, route, signal)
-    : providers.ask(route, ai.system, prompt, signal);
+async function askRoute(route, prompt, image, signal) {
+  if (route.provider === "codex") {
+    const id = account();
+    try {
+      return await ai.ask(
+        prompt,
+        cwd,
+        image,
+        { ...route, account: id },
+        signal,
+      );
+    } catch (e) {
+      if (!signal?.aborted && /用量上限/.test(e.message))
+        win?.webContents.send("quota", id);
+      throw e;
+    }
+  }
+  return providers.ask(route, ai.system, prompt, signal);
 }
 function priority(j) {
   return j === running
@@ -411,12 +445,23 @@ async function pump() {
   let more = false;
   try {
     if (j.type === "翻译") {
+      if (!p.figures && !j.offset) {
+        const layout = await figureLayout.extract(
+          path.join(pdfDir, p.id + ".pdf"),
+          cwd,
+        );
+        if (j.cancelled || exiting || !jobs.includes(j)) return;
+        if (layout) Object.assign(p, layout);
+        else p.figures = {};
+      }
       let i = j.offset ? j.page - 1 : j.priorityPage - 1;
       if (!p.pages[i]?.trim() || p.translations[i + 1])
         i = p.pages.findIndex((s, i) => s.trim() && !p.translations[i + 1]);
       if (i < 0) return;
       j.page = i + 1;
-      const rest = p.pages[i].slice(j.offset || 0);
+      const rest = figureLayout
+        .translationSource(p, i + 1)
+        .slice(j.offset || 0);
       let len =
         rest.length > 7200
           ? Math.max(5600, rest.lastIndexOf("\n", 7200))
@@ -461,9 +506,13 @@ async function pump() {
           p.tags = data.tags.map(String).slice(0, 8);
       }
     } else if (j.type === "翻译") {
+      const anchors = (text) =>
+        [...text.matchAll(/\[\[FIG:(\d+)\]\]/g)].map((m) => m[1]).join(",");
+      if (anchors(j.part) !== anchors(answer))
+        throw Error("译文缺少图号定位或顺序变化，请重试");
       j.offset = (j.offset || 0) + j.part.length;
       j.partial = (j.partial || "") + answer + "\n";
-      if (j.offset >= p.pages[j.page - 1].length) {
+      if (j.offset >= figureLayout.translationSource(p, j.page).length) {
         p.translations[j.page] = j.partial;
         if (j.priorityPage === j.page) delete j.priorityPage;
         j.offset = 0;
@@ -549,6 +598,8 @@ function snapshot(q = "") {
         translations,
         chat,
         marks,
+        figureSources,
+        figures,
         outline,
         notes,
         summary,
@@ -566,6 +617,8 @@ function snapshot(q = "") {
     list,
     prefs,
     auth,
+    account: account(),
+    accounts: accounts(),
     lib,
     selectedRoute,
     searching: !!searchController,
@@ -809,12 +862,82 @@ ipcMain.handle("desk", async (e, op, a = {}) => {
       save();
       pump();
       break;
+    case "copyFigure": {
+      if (
+        typeof a.data !== "string" ||
+        !a.data.startsWith("data:image/png;base64,iVBOR") ||
+        a.data.length > 96000000
+      )
+        throw Error("无法复制此图片");
+      const { clipboard, nativeImage } = require("electron");
+      const image = nativeImage.createFromDataURL(a.data);
+      if (image.isEmpty()) throw Error("无法复制此图片");
+      clipboard.writeImage(image);
+      return;
+    }
+    case "accountStatus":
+      return ai.status(cwd, a.account);
+    case "loginAccount": {
+      let id = a.account;
+      if (!id) {
+        const name = a.name?.trim().slice(0, 30);
+        if (!name) throw Error("请填写账号名称");
+        id = "extra-" + randomUUID();
+        (prefs.extraAccounts ||= {})[id] = name;
+        save();
+      }
+      if (ai.status(cwd, id).includes("已登录")) throw Error("此账号已登录");
+      await ai.login(cwd, id);
+      return id;
+    }
+    case "switchAccount": {
+      const id = a.account;
+      if (!Object.hasOwn(accounts(), id)) throw Error("未知账号");
+      const status = ai.status(cwd, id);
+      if (!status.includes("已登录")) throw Error(status);
+      const old = account();
+      prefs.account = id;
+      if (
+        (prefs.chatSelection?.provider || "codex") === "codex" &&
+        old !== id
+      ) {
+        const route = currentRoute();
+        if (!route) {
+          prefs.account = old;
+          throw Error("目标账号无法使用当前模型，请先选择两个账号都支持的模型");
+        }
+        auth = status;
+        for (const j of jobs)
+          if (/用量上限|登录/.test(j.error)) {
+            delete j.error;
+            delete j.failedRoute;
+          }
+        reportModelChange(null, route);
+      }
+      auth = status;
+      save();
+      return status;
+    }
     case "auth":
-      auth = ai.status(cwd);
+      auth = ai.status(cwd, account());
       save();
       return auth;
     case "start":
       if (["问答", "整理笔记"].includes(a.type)) {
+        if (a.image) {
+          const images = [a.image].flat();
+          if (
+            !images.length ||
+            images.length > 8 ||
+            images.some(
+              (x) =>
+                typeof x !== "string" ||
+                !x.startsWith("data:image/png;base64,iVBOR"),
+            ) ||
+            images.reduce((n, x) => n + x.length, 0) > 32000000
+          )
+            throw Error("最多 8 张 PNG，合计不超过约 24 MB");
+        }
         const route = providers.resolve(
           a.selection || prefs.chatSelection,
           !!a.image,

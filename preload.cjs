@@ -8,5 +8,6 @@ contextBridge.exposeInMainWorld("desk", {
   flushNotes: (data) => ipcRenderer.sendSync("flushNotes", data),
   onStorageError: (fn) =>
     ipcRenderer.on("storageError", (_, message) => fn(message)),
+  onQuota: (fn) => ipcRenderer.on("quota", (_, id) => fn(id)),
   update: (fn) => ipcRenderer.on("change", (_, id) => fn(id)),
 });

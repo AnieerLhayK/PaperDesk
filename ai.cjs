@@ -6,7 +6,34 @@ const bin = path.join(
   "npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
 );
 const opts = { windowsHide: true, encoding: "utf8", timeout: 10000 };
-function config(cwd) {
+function profile(id = "main") {
+  if (id === "main") return path.join(require("os").homedir(), ".codex");
+  if (id === "small") return path.join(process.env.LOCALAPPDATA, "Codex-Small");
+  if (/^extra-[a-f0-9-]{36}$/.test(id))
+    return path.join(process.env.LOCALAPPDATA, "PaperDesk", id);
+  throw Error("未知账号");
+}
+function login(cwd, id) {
+  const home = profile(id);
+  fs.mkdirSync(home, { recursive: true });
+  if (id.startsWith("extra-") && !fs.existsSync(path.join(home, "config.toml")))
+    fs.writeFileSync(
+      path.join(home, "config.toml"),
+      'cli_auth_credentials_store = "keyring"',
+    );
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, ["login"], {
+      ...config(cwd, id),
+      timeout: 180000,
+      stdio: "ignore",
+    });
+    child.on("error", reject);
+    child.on("close", (code) =>
+      code === 0 ? resolve() : reject(Error("浏览器登录未完成")),
+    );
+  });
+}
+function config(cwd, id) {
   const env = { ...process.env, TEMP: cwd, TMP: cwd };
   for (const k of Object.keys(env))
     if (/^(CODEX_|OPENAI_|ELECTRON_|NODE_OPTIONS)/i.test(k)) delete env[k];
@@ -31,11 +58,12 @@ function config(cwd) {
         env.HTTP_PROXY = env.HTTPS_PROXY = "http://" + proxy;
     }
   } catch {}
+  env.CODEX_HOME = profile(id);
   return { ...opts, cwd, env };
 }
-function status(cwd) {
+function status(cwd, id) {
   try {
-    const r = spawnSyncCheck(config(cwd));
+    const r = spawnSyncCheck(config(cwd, id));
     return r ? "ChatGPT 已登录" : "请使用 ChatGPT 登录 Codex";
   } catch {
     return "未找到可用的 Codex CLI";
@@ -50,13 +78,22 @@ const system =
 let active;
 function ask(prompt, cwd, img, route, signal) {
   return new Promise((resolve, reject) => {
-    const o = config(cwd);
+    const o = config(cwd, route?.account);
+    let store = "file";
+    try {
+      store =
+        require("smol-toml").parse(
+          fs.readFileSync(path.join(o.env.CODEX_HOME, "config.toml"), "utf8"),
+        ).cli_auth_credentials_store || store;
+    } catch {}
     if (!spawnSyncCheck(o))
       return reject(Error("请先通过 ChatGPT 登录 Codex，已阻止其他计费方式"));
     const args = [
       "exec",
       "--ephemeral",
       "--ignore-user-config",
+      "-c",
+      "cli_auth_credentials_store=" + JSON.stringify(store),
       "--skip-git-repo-check",
       "-s",
       "read-only",
@@ -77,10 +114,19 @@ function ask(prompt, cwd, img, route, signal) {
       ...(route?.model ? ["--model", route.model] : []),
       "--json",
     ];
-    const pic = path.join(cwd, "selection.png");
-    if (img) {
-      fs.writeFileSync(pic, Buffer.from(img.split(",")[1], "base64"));
-      args.push("-i", pic);
+    const pics = [];
+    const cleanup = () =>
+      pics.forEach((pic) => fs.rmSync(pic, { force: true }));
+    try {
+      for (const data of img ? [img].flat() : []) {
+        const pic = path.join(cwd, require("crypto").randomUUID() + ".png");
+        pics.push(pic);
+        fs.writeFileSync(pic, Buffer.from(data.split(",")[1], "base64"));
+        args.push("-i", pic);
+      }
+    } catch (e) {
+      cleanup();
+      throw e;
     }
     const started = Date.now();
     const child = spawn(bin, [...args, "-"], { ...o, signal, timeout: 320000 });
@@ -94,9 +140,10 @@ function ask(prompt, cwd, img, route, signal) {
     });
     child.stdin.on("error", () => {});
     child.on("close", (code) => {
+      cleanup();
       if (active === child) active = null;
       if (signal?.aborted) return reject(Error("请求已中止"));
-      if (img) fs.rmSync(pic, { force: true });
+
       let answer = "",
         issue = "",
         usedTool = false;
@@ -122,7 +169,9 @@ function ask(prompt, cwd, img, route, signal) {
       if (code === 0 && answer.trim()) return resolve(answer.trim());
       reject(
         Error(
-          /usage limit|quota|rate.limit/i.test(issue + err)
+          /usage.limit|insufficient.quota|quota.exceeded|额度已用尽/i.test(
+            issue + err,
+          )
             ? "已到用量上限，请等待重置后重试"
             : /unauthorized|authentication failed|not logged in|token expired/i.test(
                   issue + err,
@@ -177,7 +226,7 @@ function request(job, p, cats) {
     );
   if (job.type === "翻译")
     return (
-      "将以下论文逐段完整翻译为简体中文，保留标题层级、引用、公式、编号与图表说明，专业缩写保留英文。不要概括，不补写，修正提取断行。只输出翻译正文。题名 " +
+      "将以下论文逐段完整翻译为简体中文，保留标题层级、引用、公式、编号与图表说明，专业缩写保留英文。不要概括，不补写，修正提取断行。原文中形如 [[FIG:3]] 的独立图锚点必须逐字保留，维持顺序，紧接该图的中文图注。图的内容、子图和标签由应用从 PDF 原样载入，不要用文字或 Markdown 图片链接替代。图注以“图 N.”开头，准确保留字母编号。只输出翻译正文。题名 " +
       p.title +
       "，术语 " +
       p.tags.join("、") +
@@ -191,6 +240,8 @@ function request(job, p, cats) {
     job.page +
     "。问题：" +
     job.q +
+    "\n论文题名：" +
+    p.title +
     "\n选文：" +
     job.quote +
     "\n近期对话：" +
@@ -209,4 +260,12 @@ function request(job, p, cats) {
     context({ ...p, page: job.page }, job.q)
   );
 }
-module.exports = { ask, status, request, system, stop: () => active?.kill() };
+module.exports = {
+  profile,
+  login,
+  ask,
+  status,
+  request,
+  system,
+  stop: () => active?.kill(),
+};

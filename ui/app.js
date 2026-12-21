@@ -58,7 +58,10 @@ let state,
   zoom = 1,
   side = 0,
   quote = "",
-  image = "",
+  attachments = [],
+  selectedFigures = [],
+  pendingImages = 0,
+  draftVersion = 0,
   drawing = false,
   serial = 0,
   files = [],
@@ -301,6 +304,57 @@ function editNote() {
   editor.oninput();
   editor.focus();
 }
+function accountPanel(quota = false) {
+  show(
+    "accounts",
+    quota ? "Codex 用量已达上限" : "切换 Codex 账号",
+    "<p>" +
+      (quota
+        ? "已保留任务进度。切换后会重试受影响的问答和后台任务。"
+        : "仅影响 PaperDesk 的 Codex 请求。切换时将使用新账号继续未完成的任务。") +
+      "</p>" +
+      Object.entries(state.accounts)
+        .map(
+          ([id, name]) =>
+            '<div class="row accountRow"><b>' +
+            esc(name) +
+            '</b><small id="status-' +
+            id +
+            '">检查中…</small><div class="space"></div>' +
+            (id === state.account
+              ? "当前"
+              : btn(
+                  "switchAccount",
+                  quota ? "切换并继续" : "Switch",
+                  "",
+                  "border",
+                  id,
+                )) +
+            "</div>",
+        )
+        .join("") +
+      '<div class="row"><input id="accountName" maxlength="30" placeholder="新账号名称">' +
+      btn("loginAccount", "添加账号", "plus", "border") +
+      '</div><div class="row actions">' +
+      btn("close", quota ? "稍后处理" : "关闭") +
+      "</div>",
+  );
+  for (const id of Object.keys(state.accounts))
+    call("accountStatus", { account: id }).then((status) => {
+      const el = $("status-" + id);
+      if (el)
+        el.innerHTML =
+          esc(status) +
+          (status.includes("已登录")
+            ? ""
+            : btn("loginAccount", "登录", "", "border", id));
+    });
+}
+desk.onQuota((id) => {
+  if (state?.account !== id) return;
+  if (modal) return flash("Codex 额度已用尽，请通过 Switch 切换账号");
+  accountPanel(true);
+});
 async function globalModel() {
   const catalog = await call("models"),
     selected = catalog.selection || catalog.defaults;
@@ -328,7 +382,10 @@ async function globalModel() {
   show(
     "globalModel",
     "全局 AI 模型",
-    '<label>模型<select id="globalPick">' +
+    '<div class="row">Codex · ' +
+      esc(state.accounts[state.account]) +
+      btn("accounts", "Switch", "arrow-left-right", "border") +
+      '</div><label>模型<select id="globalPick">' +
       entries
         .map(
           (e, i) => '<option value="' + i + '">' + esc(e.label) + "</option>",
@@ -552,6 +609,7 @@ async function load(id) {
   const s = await call("state", { q });
   if (rev !== refresh) return;
   state = s;
+  $("switchChat").title = "Switch · " + s.accounts[s.account];
   document.documentElement.classList.toggle("dark", s.prefs.theme === "dark");
   if (!p) {
     sidebar();
@@ -939,6 +997,139 @@ function md(text) {
     "</div>"
   );
 }
+function translatedPage(text, page) {
+  const figures = p.figures?.[page] || [];
+  if (!figures.length) return md(text);
+  const existing = new Set(
+    [...text.matchAll(/\[\[FIG:(\d+)\]\]/g)].map((match) => +match[1]),
+  );
+  for (const item of figures) {
+    if (existing.has(item.label)) continue;
+    const caption = new RegExp(
+      "(^|\\n)(?=\\s*(?:\\*\\*\\s*)?(?:图|Fig\\.)\\s*" +
+        item.label +
+        "\\s*[.。:：．])",
+      "i",
+    );
+    if (caption.test(text))
+      text = text.replace(
+        caption,
+        (_, newline) => newline + "[[FIG:" + item.label + "]]\n",
+      );
+    else text += "\n\n[[FIG:" + item.label + "]]";
+  }
+  return (
+    '<div class="md">' +
+    text
+      .split(/\[\[FIG:(\d+)\]\]/g)
+      .map((piece, i) => {
+        if (i % 2 === 0) return piece.trim() ? md(piece) : "";
+        const label = +piece;
+        if (!figures.some((item) => item.label === label)) return "";
+        return (
+          '<figure class="translationFigure"><button class="figureThumb" data-do="openFigure" data-v="' +
+          label +
+          '" aria-label="打开图 ' +
+          label +
+          '"><canvas data-figure="' +
+          label +
+          '"></canvas></button><figcaption>图 ' +
+          label +
+          " · 点击查看原图，右键提问</figcaption></figure>"
+        );
+      })
+      .join("") +
+    "</div>"
+  );
+}
+async function drawFigure(canvas, doc, page, figure, width, scale = 1) {
+  const original = await doc.getPage(page);
+  if (!canvas.isConnected && (canvas.id || canvas.hasAttribute("data-figure")))
+    return;
+  const [x, y, w, h] = figure.rect;
+  const dimensions = original.getViewport({ scale: 1 });
+  const cropWidth = w * dimensions.width,
+    cropHeight = h * dimensions.height;
+  const base = Math.max(1, width) / cropWidth;
+  const resolution = Math.min(
+    base * scale * Math.min(2, devicePixelRatio || 1),
+    Math.sqrt(16000000 / (cropWidth * cropHeight)),
+  );
+  const viewport = original.getViewport({ scale: resolution });
+  canvas.width = Math.ceil(w * viewport.width);
+  canvas.height = Math.ceil(h * viewport.height);
+  canvas.style.width = Math.round(width * scale) + "px";
+  canvas.style.height = "auto";
+  await original.render({
+    canvasContext: canvas.getContext("2d"),
+    viewport,
+    transform: [1, 0, 0, 1, -x * viewport.width, -y * viewport.height],
+  }).promise;
+}
+function drawThumbnails(page) {
+  for (const canvas of $("paper").querySelectorAll("[data-figure]")) {
+    const figure = p.figures[page].find(
+      (item) => item.label === +canvas.dataset.figure,
+    );
+    if (!figure) continue;
+    const width = Math.min(920, canvas.closest("figure").clientWidth - 18);
+    drawFigure(canvas, pdf, page, figure, width).catch(() => {
+      if (canvas.isConnected)
+        canvas.replaceWith(
+          Object.assign(document.createElement("span"), {
+            textContent: "打开原图",
+          }),
+        );
+    });
+  }
+}
+let openedFigure;
+function openFigure(label) {
+  const figure = p.figures?.[p.page]?.find((item) => item.label === +label);
+  if (!figure || !pdf) return;
+  openedFigure = { doc: pdf, page: p.page, figure, zoom: 1 };
+  show(
+    "figure",
+    "图 " + label,
+    '<div class="row figureControls">' +
+      btn("figureOut", "缩小", "minus", "border") +
+      btn("figureFit", "适合窗口", "maximize", "border") +
+      btn("figureIn", "放大", "plus", "border") +
+      '<small id="figureScale"></small></div><div id="figureScroller"><canvas id="largeFigure"></canvas></div>',
+  );
+  const scroller = $("figureScroller");
+  scroller.addEventListener(
+    "wheel",
+    (event) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      adjustFigure(event.deltaY < 0 ? 1.25 : 0.8);
+    },
+    { passive: false },
+  );
+  adjustFigure(0);
+}
+function adjustFigure(multiplier) {
+  const scroller = $("figureScroller");
+  if (!openedFigure || !scroller) return;
+  const { doc, page, figure } = openedFigure;
+  const fit = Math.min(
+    scroller.clientWidth - 24,
+    ((((scroller.clientHeight - 24) * figure.rect[2]) / figure.rect[3]) * 612) /
+      792,
+  );
+  const zoom = (openedFigure.zoom = multiplier
+    ? Math.max(0.75, Math.min(5, openedFigure.zoom * multiplier))
+    : 1);
+  $("figureScale").textContent = Math.round(zoom * 100) + "%";
+  // Each render gets a fresh canvas so rapid clicks cannot overlap on PDF.js.
+  const canvas = document.createElement("canvas");
+  canvas.id = "largeFigure";
+  $("largeFigure").replaceWith(canvas);
+  drawFigure(canvas, doc, page, figure, fit, zoom).catch(() => {
+    if (canvas.isConnected) flash("暂时无法显示此图");
+  });
+}
 function math(el) {
   renderMathInElement(el, {
     throwOnError: false,
@@ -960,7 +1151,9 @@ async function open(id) {
   mode = 0;
   side = 0;
   zoom = 1;
-  quote = image = $("question").value = "";
+  draftVersion++;
+  attachments = [];
+  quote = $("question").value = "";
   $("notes").value = p.notes;
   dirty = false;
   $("saved").textContent = "保存在本地";
@@ -1131,7 +1324,7 @@ async function render(reset = true) {
         pg +
         " 页</small>" +
         (p.translations[pg]
-          ? md(p.translations[pg])
+          ? translatedPage(p.translations[pg], pg)
           : p.pages[pg - 1]?.trim()
             ? "<br>" + work("翻译")
             : "<p>本页没有可提取文字，请查看原文。</p>") +
@@ -1141,6 +1334,7 @@ async function render(reset = true) {
   el.innerHTML = content;
   icons();
   math(el);
+  drawThumbnails(pg);
   paintMarks();
   const sheet = $("sheet");
   if (!sheet) return;
@@ -1349,12 +1543,99 @@ function crop(e) {
         c.width,
         c.height,
       );
-      image = c.toDataURL("image/png");
-      quote = "第 " + p.page + " 页截图";
-      compose();
+      addImages([
+        async () => ({ data: c.toDataURL(), name: "第 " + p.page + " 页截图" }),
+      ]);
     }
   };
 }
+async function addImages(items) {
+  if (attachments.length + pendingImages + items.length > 8) {
+    flash("一次最多添加 8 张图片");
+    return false;
+  }
+  const version = draftVersion;
+  pendingImages += items.length;
+  try {
+    const added = [];
+    for (const make of items) added.push(await make());
+    if (version !== draftVersion || !p) return false;
+    for (const item of added)
+      if (!attachments.some((x) => x.data === item.data))
+        attachments.push(item);
+    compose();
+    return true;
+  } catch (e) {
+    flash("图片读取失败：" + e.message);
+    return false;
+  } finally {
+    pendingImages -= items.length;
+  }
+}
+$("question").onpaste = (e) => {
+  const files = Array.from(e.clipboardData.files).filter((f) =>
+    f.type.startsWith("image/"),
+  );
+  if (!files.length) return;
+  e.preventDefault();
+  addImages(
+    files.map((file) => async () => {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(
+        1,
+        Math.sqrt(8000000 / (bitmap.width * bitmap.height)),
+      );
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas
+        .getContext("2d")
+        .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      return { data: canvas.toDataURL(), name: "粘贴截图" };
+    }),
+  );
+};
+function figureSource(canvas) {
+  const label = +canvas.dataset.figure,
+    page = p.page,
+    doc = pdf;
+  const figure = p.figures[page].find((f) => f.label === label);
+  const caption =
+    canvas
+      .closest("figure")
+      .nextElementSibling?.textContent.trim()
+      .split("\n")[0]
+      .slice(0, 450) || "";
+  return async () => {
+    const target = document.createElement("canvas");
+    await drawFigure(target, doc, page, figure, 1400);
+    return {
+      data: target.toDataURL(),
+      name: "图 " + label + " · 第 " + page + " 页",
+      caption,
+    };
+  };
+}
+$("paper").oncontextmenu = (e) => {
+  const canvas = e.target
+    .closest(".translationFigure")
+    ?.querySelector("canvas[data-figure]");
+  if (!canvas) return;
+  e.preventDefault();
+  selectedFigures = [figureSource(canvas)];
+  const menu = $("selection");
+  menu.innerHTML =
+    btn("askFigure", "针对此图提问") +
+    btn("addFigure", "添加到提问") +
+    btn("copyFigure", "复制图片") +
+    btn("openFigure", "查看大图", "", "", canvas.dataset.figure);
+  menu.hidden = false;
+  const half = menu.offsetWidth / 2 + 6;
+  menu.style.left =
+    Math.max(half, Math.min(innerWidth - half, e.clientX)) + "px";
+  menu.style.top = Math.max(8, e.clientY - 52) + "px";
+};
 function compose() {
   side = 0;
   const hidden = $("assistant").hidden;
@@ -1524,6 +1805,20 @@ function chat() {
           ),
       )
       .join("");
+  $("attachments").innerHTML = attachments
+    .map(
+      (x, i) =>
+        '<div class="attachment"><img src="' +
+        x.data +
+        '"><small class="clip" title="' +
+        esc(x.caption || x.name) +
+        '">' +
+        esc(x.name) +
+        "</small>" +
+        btn("removeImage", "", "x", "", String(i), "移除图片") +
+        "</div>",
+    )
+    .join("");
   $("quoted").innerHTML = quote
     ? '<div class="row"><small class="clip">' +
       esc(quote) +
@@ -1558,8 +1853,10 @@ function enableAI(fn, permission) {
   } else return fn();
 }
 function send() {
+  if (pendingImages) return flash("图片正在载入，请稍候");
+  const image = attachments.length ? attachments.map((x) => x.data) : undefined;
   const question =
-    $("question").value.trim() || (image ? "解释截图中的内容" : "");
+    $("question").value.trim() || (image ? "请结合论文解释所附图片" : "");
   if (!question) return;
   if (
     state.jobs.some(
@@ -1586,7 +1883,15 @@ function send() {
         confirmed: permission?.revision,
         type: "问答",
         q: question,
-        quote,
+        quote: [
+          quote,
+          ...attachments.map(
+            (x, i) =>
+              "附件 " + (i + 1) + "：" + x.name + " " + (x.caption || ""),
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n"),
         image,
         page: p.page,
       });
@@ -1594,7 +1899,9 @@ function send() {
       return flash(e.message.replace(/^.*Error: /, ""));
     }
     if (p?.id !== id) return;
-    quote = image = $("question").value = "";
+    draftVersion++;
+    attachments = [];
+    quote = $("question").value = "";
     chat();
     $("discussion").scrollTop = $("discussion").scrollHeight;
   }, permission);
@@ -1686,8 +1993,17 @@ $("paper").onmouseup = (e) => {
       };
     }
 
+    selectedFigures = inside(translation)
+      ? Array.from(translation.querySelectorAll("canvas[data-figure]"))
+          .filter((c) => range.intersectsNode(c))
+          .map(figureSource)
+      : [];
     $("selection").innerHTML =
-      btn("quote", "提问", "message-circle") +
+      btn(
+        "quote",
+        selectedFigures.length ? "图文提问" : "提问",
+        "message-circle",
+      ) +
       btn("translate", "翻译", "languages") +
       (selectedMark ? btn("mark", "高亮", "highlighter") : "") +
       btn("note", "笔记", "notebook-pen");
@@ -1711,6 +2027,55 @@ async function action(k, v) {
   const d = state.list.find((x) => x.id === v) || p;
   const change = (a) => call("edit", { id: d.id, ...a });
   switch (k) {
+    case "removeImage":
+      attachments.splice(+v, 1);
+      return chat();
+    case "askFigure":
+    case "addFigure":
+      $("selection").hidden = true;
+      if (
+        (await addImages(selectedFigures)) &&
+        k === "askFigure" &&
+        !$("question").value
+      )
+        $("question").value = "请解释这张图的含义和主要结论。";
+      return;
+    case "copyFigure": {
+      $("selection").hidden = true;
+      const { data } = await selectedFigures[0]();
+      await call("copyFigure", { data });
+      return flash("图片已复制");
+    }
+    case "openFigure":
+      $("selection").hidden = true;
+      return openFigure(v);
+    case "figureIn":
+      return adjustFigure(1.25);
+    case "figureOut":
+      return adjustFigure(0.8);
+    case "figureFit":
+      return adjustFigure(0);
+    case "accounts":
+      return accountPanel();
+    case "loginAccount": {
+      flash("请在浏览器中完成 ChatGPT 登录");
+      try {
+        await call("loginAccount", {
+          account: v,
+          name: $("accountName").value,
+        });
+      } finally {
+        await load();
+        if (modal === "accounts") accountPanel();
+      }
+      return;
+    }
+    case "switchAccount":
+      await call("switchAccount", { account: v });
+      close();
+      await load();
+      if (p) await modelUI.refresh();
+      return flash("已切换至 " + state.accounts[v]);
     case "globalModel":
       return globalModel();
     case "fullNote":
@@ -1941,7 +2306,7 @@ async function action(k, v) {
     case "send":
       return send();
     case "clear":
-      quote = image = "";
+      quote = "";
       chat();
       break;
     case "confirmAI":
@@ -1971,7 +2336,12 @@ async function action(k, v) {
       } else if (k === "note") appendNote("第 " + p.page + " 页\n" + text);
       else {
         quote = text;
-        image = "";
+        if (
+          k === "quote" &&
+          selectedFigures.length &&
+          !(await addImages(selectedFigures))
+        )
+          return;
         compose();
         if (k === "translate") {
           $("question").value = "请翻译选中的段落";

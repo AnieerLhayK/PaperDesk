@@ -1060,6 +1060,94 @@ dialog:has(#fullNoteForm) {
 #wholeNote {
   margin-top: 20px;
 }
+.translationFigure {
+  margin: 22px 0 10px;
+  min-width: 0;
+}
+.figureThumb {
+  padding: 8px;
+  width: 100%;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: zoom-in;
+}
+.figureThumb:hover {
+  background: #fff;
+  border-color: var(--accent);
+}
+.figureThumb canvas {
+  max-width: 100%;
+  display: block;
+}
+.translationFigure figcaption {
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 4px;
+}
+dialog:has(#figureScroller) {
+  width: min(1280px, 96vw);
+  height: 92vh;
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+dialog:not([open]):has(#figureScroller) {
+  display: none;
+}
+.figureControls {
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+#figureScroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: #f3f4f0;
+  border-radius: 8px;
+  padding: 10px;
+}
+#largeFigure {
+  display: block;
+  max-width: none;
+  margin-inline: auto;
+  background: #fff;
+}
+
+#attachments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+  gap: 5px;
+  max-height: 145px;
+  overflow: auto;
+}
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.attachment img {
+  width: 54px;
+  height: 44px;
+  object-fit: contain;
+  background: white;
+  border-radius: 4px;
+}
+.attachment small {
+  flex: 1;
+  min-width: 0;
+}
+.accountRow {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+#switchChat {
+  font-size: 12px;
+  color: var(--accent);
+}
 
 .welcomeArt {
   display: grid;
