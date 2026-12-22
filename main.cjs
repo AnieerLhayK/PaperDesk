@@ -58,8 +58,8 @@ const figureLayout = require("./figures.cjs");
 const { randomUUID } = require("node:crypto");
 const account = () => prefs?.account || "main";
 const accounts = () => ({
-  main: "GPT 大号",
-  small: "GPT 小号",
+  main: "默认 Codex",
+  small: "备用 Codex",
   ...prefs.extraAccounts,
 });
 const providers = require("./providers.cjs").create(
@@ -117,7 +117,6 @@ async function open() {
   if (route) migrateQueue(route);
   win = new BrowserWindow({
     title: "PaperDesk",
-
     width: 1450,
     height: 928,
     minWidth: 1000,
@@ -150,7 +149,6 @@ async function open() {
   win.loadFile(path.join(__dirname, "ui/index.html"));
   pump();
 }
-
 function set(k, v) {
   db.prepare("INSERT OR REPLACE INTO kv VALUES(?,?)").run(k, JSON.stringify(v));
 }
@@ -502,7 +500,7 @@ async function pump() {
           "doi",
         ])
           if (data[key]) p[key] = String(data[key]);
-        if (Array.isArray(data.tags))
+        if (!p.tagsManual && Array.isArray(data.tags))
           p.tags = data.tags.map(String).slice(0, 8);
       }
     } else if (j.type === "翻译") {
@@ -570,6 +568,20 @@ async function pump() {
     }
     finish();
   }
+}
+function updateTags(paper, tags) {
+  if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string"))
+    throw Error("标签格式无效");
+  const seen = new Set();
+  paper.tags = tags
+    .map((tag) => tag.trim())
+    .filter((tag) => {
+      const key = tag.normalize("NFKC").toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  paper.tagsManual = true;
 }
 function snapshot(q = "") {
   const selectedRoute = currentRoute();
@@ -797,6 +809,11 @@ ipcMain.handle("desk", async (e, op, a = {}) => {
       pump();
       return "成功";
     }
+    case "paperTags":
+      if (!p || p.trash) throw Error("未找到论文");
+      updateTags(p, a.tags);
+      save(p);
+      return p.tags;
     case "edit":
       if (a.category) {
         p.category = cat(a.category);
@@ -810,7 +827,7 @@ ipcMain.handle("desk", async (e, op, a = {}) => {
         p.year = a.year;
         p.doi = a.doi;
         p.venue = a.venue;
-        p.tags = a.tags;
+        if (Array.isArray(a.tags)) updateTags(p, a.tags);
         p.lang = a.lang;
         if (p.lang !== "英文") {
           jobs = jobs.filter((j) => j.id !== p.id || j.type !== "翻译");
