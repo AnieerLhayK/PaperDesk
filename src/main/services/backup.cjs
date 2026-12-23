@@ -5,17 +5,23 @@ async function backupLibrary({ db, lib, pdfDir, backups }) {
     backups,
     new Date().toISOString().replace(/[:.]/g, "-"),
   );
-  fs.mkdirSync(dest);
-  db.backup(dest);
-  await fs.promises.cp(pdfDir, path.join(dest, "originals"), {
-    recursive: true,
-  });
-  if (fs.existsSync(path.join(lib, "reading")))
-    await fs.promises.cp(
-      path.join(lib, "reading"),
-      path.join(dest, "reading"),
-      { recursive: true },
-    );
-  return dest;
+  const staging = fs.mkdtempSync(path.join(backups, ".partial-"));
+  try {
+    db.backup(staging);
+    await fs.promises.cp(pdfDir, path.join(staging, "originals"), {
+      recursive: true,
+    });
+    if (fs.existsSync(path.join(lib, "reading")))
+      await fs.promises.cp(
+        path.join(lib, "reading"),
+        path.join(staging, "reading"),
+        { recursive: true },
+      );
+    fs.renameSync(staging, dest);
+    return dest;
+  } catch (error) {
+    fs.rmSync(staging, { recursive: true, force: true, maxRetries: 3 });
+    throw error;
+  }
 }
 module.exports = { backupLibrary };

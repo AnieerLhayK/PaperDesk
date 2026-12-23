@@ -11,6 +11,11 @@ function createTaskService({
   folders,
   annotate,
 }) {
+  // Previous versions could persist request-local state during an interruption.
+  for (const job of jobs) {
+    delete job.cancelled;
+    delete job.part;
+  }
   let running = null,
     exiting = false;
   let external;
@@ -422,7 +427,7 @@ function createTaskService({
   if (initialRoute) migrateQueue(initialRoute);
   return {
     get jobs() {
-      return jobs;
+      return jobs.map(({ cancelled, part, ...stored }) => stored);
     },
     usesProvider: (provider) => running?.route?.provider === provider,
     snapshot,

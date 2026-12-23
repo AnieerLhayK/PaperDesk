@@ -39,11 +39,11 @@ Keep note conflict checks and save revisions before refreshing reading mirrors.
 
 **Backup** — `src/main/services/backup.cjs`
 Read before changing backup contents. Keep the database snapshot, originals
-and optional reading mirrors together in the timestamped directory.
+and optional reading mirrors together. Publish the timestamped directory only after all copies succeed.
 
 **Task scheduling** — `src/main/services/tasks.cjs`
 Read before changing queue priority, cancellation, resumption or model switching.
-Persist the current tasks.jobs array. Use tasks.snapshot() for renderer state.
+Persist tasks.jobs without transient cancellation flags or prompt fragments. Use tasks.snapshot() for renderer state.
 
 **IPC** — `src/main/ipc/handlers.cjs` and `src/main/ipc/registry.cjs`
 Add desk operations to the relevant domain group in handlers.cjs.

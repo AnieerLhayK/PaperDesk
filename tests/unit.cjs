@@ -200,10 +200,10 @@ test("database rolls back paper and jobs together if preferences cannot be saved
   const db = openDatabase(dir);
   try {
     const paper = { id: "one", notes: "original" };
-    db.save(paper, [], { paused: true });
+    db.save([paper], [], { paused: true });
     assert.throws(
       () =>
-        db.save({ ...paper, notes: "changed" }, [{ id: "one" }], { bad: 1n }),
+        db.save([{ ...paper, notes: "changed" }], [{ id: "one" }], { bad: 1n }),
       TypeError,
     );
     assert.deepEqual(db.load(), {
@@ -350,7 +350,7 @@ test("desk state reflects refreshed authentication and preferences across handle
   assert.deepEqual(calls, ["save", "pause", "save", "pump"]);
 });
 
-test("Option A package entrypoints and directory boundaries stay aligned", () => {
+test("package entrypoints and directory boundaries stay aligned", () => {
   const root = path.resolve(__dirname, "..");
   const pkg = JSON.parse(
     fs.readFileSync(path.join(root, "package.json"), "utf8"),
@@ -365,8 +365,126 @@ test("Option A package entrypoints and directory boundaries stay aligned", () =>
   ]) {
     assert.ok(fs.existsSync(path.join(root, rel)), "Missing " + rel);
   }
-  const rootCjs = fs
-    .readdirSync(root)
-    .filter((name) => name.endsWith(".cjs"));
+  const rootCjs = fs.readdirSync(root).filter((name) => name.endsWith(".cjs"));
   assert.deepEqual(rootCjs, []);
+});
+
+test("folder rename rolls back all papers and preferences before a retry", (t) => {
+  const { openDatabase } = require("../src/main/storage/database.cjs");
+  const { createLibrary } = require("../src/main/services/library.cjs");
+  const dir = fs.mkdtempSync(path.join(__dirname, "folder-"));
+  const db = openDatabase(dir);
+  t.after(() => {
+    db.close();
+    fs.rmSync(dir, { recursive: true });
+  });
+  const docs = {
+    a: { id: "a", category: "A", marks: [] },
+    b: { id: "b", category: "A/B", marks: [] },
+  };
+  const prefs = { cats: ["A", "A/B"] };
+  db.save(Object.values(docs), [], prefs);
+  const before = db.load();
+  const library = createLibrary({
+    docs,
+    prefs,
+    db,
+    save: (changes, next) => db.save(changes, [], next),
+    syncReading() {},
+  });
+  const ref = docs.a;
+  const rename = () => library.folder({ old: "A", name: "C" });
+  docs.b.invalid = 1n;
+  assert.throws(rename, TypeError);
+  delete docs.b.invalid;
+  assert.deepEqual(db.load(), before);
+  assert.deepEqual({ docs, prefs, jobs: [] }, before);
+  rename();
+  assert.equal(ref.category, "C");
+  assert.equal(docs.b.category, "C/B");
+  assert.deepEqual(db.load(), { docs, prefs, jobs: [] });
+});
+test("failed backup leaves no published snapshot and preserves prior backups", async (t) => {
+  const { backupLibrary } = require("../src/main/services/backup.cjs");
+  const root = fs.mkdtempSync(path.join(__dirname, "backup-"));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const paths = resolveDataPaths({
+    argv: ["--data-dir", root],
+    appRoot: __dirname,
+  });
+  fs.mkdirSync(path.join(paths.backups, "previous"), { recursive: true });
+  const db = {
+    backup(dir) {
+      fs.writeFileSync(path.join(dir, "paperdesk.db"), "snapshot");
+    },
+  };
+  await assert.rejects(backupLibrary({ ...paths, db }), { code: "ENOENT" });
+  assert.deepEqual(fs.readdirSync(paths.backups), ["previous"]);
+});
+test("restart resumes interrupted translation without persisting request state", async () => {
+  const { createTaskService } = require("../src/main/services/tasks.cjs");
+  const p = { id: "p", pages: ["abcd"], translations: {} };
+  const job = {
+    id: "p",
+    type: "翻译",
+    page: 1,
+    key: "k",
+    offset: 2,
+    partial: "AB",
+    cancelled: true,
+    part: "stale",
+  };
+  let saved;
+  const service = createTaskService({
+    docs: { p },
+    jobs: [job],
+    prefs: { consent: true },
+    providers: { resolve: () => ({ provider: "codex" }) },
+    ai: {
+      request: (j) => j.part,
+      ask: async (text) => text.toUpperCase(),
+      stop() {},
+    },
+    save() {
+      saved ??= service.jobs;
+    },
+    syncReading() {},
+  });
+  try {
+    await service.pump();
+    assert.equal(p.translations[1].trim(), "ABCD");
+    assert.equal(saved[0].offset, 2);
+    assert.ok(!("part" in saved[0]) && !("cancelled" in saved[0]));
+    assert.deepEqual(service.jobs, []);
+  } finally {
+    service.shutdown();
+  }
+});
+test("registered desk methods preserve return values, arguments and permission errors", async () => {
+  const { registerDeskHandlers } = require("../src/main/ipc/handlers.cjs");
+  const registry = createIpcRegistry();
+  const doc = { id: "x", title: "Paper" };
+  const calls = [];
+  registerDeskHandlers(registry, {
+    docs: { x: doc },
+    lib: "library",
+    backup: async () => "snapshot",
+    shell: { openPath: async (p) => p },
+    tasks: { start: (a) => calls.push(a) },
+    library: { annotate: (a) => a.notes },
+  });
+  assert.deepEqual(await registry.dispatch("info", { id: "x" }), doc);
+  assert.equal(await registry.dispatch("pdf", { id: "missing" }), undefined);
+  assert.equal(await registry.dispatch("reveal"), "library");
+  assert.equal(await registry.dispatch("backup"), "snapshot");
+  assert.equal(
+    await registry.dispatch("annotations", { notes: "draft" }),
+    "draft",
+  );
+  await registry.dispatch("start", { id: "x", type: "摘要" });
+  assert.deepEqual(calls, [{ id: "x", type: "摘要" }]);
+  await assert.rejects(
+    registry.dispatch("import", { file: "unapproved.pdf" }),
+    /请重新选择文件/,
+  );
 });

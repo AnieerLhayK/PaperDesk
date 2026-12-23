@@ -1,7 +1,6 @@
 const fs = require("node:fs"),
   path = require("node:path");
 const { importPdfFile } = require("../services/import.cjs");
-const { backupLibrary } = require("../services/backup.cjs");
 const reading = require("../services/reading.cjs");
 function paths(entries) {
   let out = [];
@@ -23,9 +22,7 @@ function libraryHandlers({
   win,
   lib,
   shell,
-  db,
-  pdfDir,
-  backups,
+  backup: runBackup,
 }) {
   return {
     async info(a) {
@@ -42,7 +39,7 @@ function libraryHandlers({
       return shell.openPath(lib);
     },
     async backup() {
-      return backupLibrary({ db, lib, pdfDir, backups });
+      return runBackup();
     },
     async bib() {
       const file = await dialog.showSaveDialog(win, {

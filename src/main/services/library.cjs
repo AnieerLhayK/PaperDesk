@@ -88,11 +88,11 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     Object.assign(p, revision);
     return syncReading(p, "标注");
   }
-  function folders(name) {
+  function folders(name, cats = prefs.cats) {
     let parts = name.split("/");
     while (parts.length) {
       let k = parts.join("/");
-      if (!prefs.cats.includes(k)) prefs.cats.push(k);
+      if (!cats.includes(k)) cats.push(k);
       parts.pop();
     }
   }
@@ -178,23 +178,30 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
   function folder(a) {
     const old = a.old,
       next = cat(a.name);
-    if (!old) folders(next);
+
+    const revisions = [];
+    let cats = [...prefs.cats];
+    if (!old) folders(next, cats);
     else {
-      const maps = (x) => x === old || x.startsWith(old + "/"),
-        to = (x) => (a.name ? next + x.slice(old.length) : "待分类");
-      prefs.cats = prefs.cats
-        .filter((x) => !maps(x))
-        .concat(prefs.cats.filter(maps).map(to));
-      for (const item of Object.values(docs))
-        if (maps(item.category)) {
-          item.category = to(item.category);
-          item.manual = true;
-          db.set(item.id, item);
-        }
-      for (const k of [...prefs.cats]) folders(k);
-      prefs.cats = [...new Set(prefs.cats.concat("待分类"))];
+      const maps = (x) => x === old || x.startsWith(old + "/");
+      const to = (x) => (a.name ? next + x.slice(old.length) : "待分类");
+      cats = cats.filter((x) => !maps(x)).concat(cats.filter(maps).map(to));
+      for (const item of Object.values(docs)) {
+        if (maps(item.category))
+          revisions.push({
+            ...item,
+            category: to(item.category),
+            manual: true,
+          });
+      }
+      for (const k of [...cats]) folders(k, cats);
+      cats = [...new Set(cats.concat("待分类"))];
     }
-    save();
+    // Publish changes only after the transaction commits. Running jobs hold paper references.
+    save(revisions, { ...prefs, cats });
+    prefs.cats = cats;
+    for (const revision of revisions)
+      Object.assign(docs[revision.id], revision);
   }
   function bib() {
     return Object.values(docs)

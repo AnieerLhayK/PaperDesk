@@ -1,3 +1,4 @@
+const { backupLibrary } = require("./services/backup.cjs");
 const { registerDeskHandlers } = require("./ipc/handlers.cjs");
 const { createLibrary } = require("./services/library.cjs");
 const { createTaskService } = require("./services/tasks.cjs");
@@ -131,9 +132,8 @@ async function open() {
     win,
     lib,
     shell,
-    db,
+    backup: () => backupLibrary({ db, lib, pdfDir, backups }),
     pdfDir,
-    backups,
     syncReading,
     save,
     readPaper: papers.read,
@@ -157,8 +157,9 @@ async function open() {
   win.loadFile(path.join(appRoot, "src/renderer/index.html"));
   tasks.pump();
 }
-function save(p) {
-  db.save(p, tasks.jobs, prefs);
+function save(p, nextPrefs = prefs) {
+  const changes = Array.isArray(p) ? p : p ? [p] : [];
+  db.save(changes, tasks.jobs, nextPrefs);
   if (win && !win.isDestroyed()) win.webContents.send("change", p?.id || "");
 }
 function syncReading(p, part) {

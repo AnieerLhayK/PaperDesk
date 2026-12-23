@@ -23,10 +23,10 @@ function openDatabase(lib) {
       JSON.stringify(v),
     );
   }
-  function save(p, jobs, prefs) {
+  function save(papers, jobs, prefs) {
     db.exec("BEGIN");
     try {
-      if (p) set(p.id, p);
+      for (const paper of papers) set(paper.id, paper);
       set("jobs", jobs);
       set("prefs", prefs);
       db.exec("COMMIT");
