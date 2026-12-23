@@ -21,6 +21,17 @@ const arm64 =
   "@openai/codex-win32-arm64/vendor/aarch64-pc-windows-msvc/bin/codex.exe";
 const nested = "node_modules/@openai/codex/node_modules/";
 
+test("default discovery selects the running Node architecture", (t) => {
+  const { root, put } = fixture(t);
+  const binaries = { x64: put(nested + x64), arm64: put(nested + arm64) };
+  const env = { PATH: root };
+  if (binaries[process.arch]) {
+    assert.equal(resolveCodexBin(env), binaries[process.arch]);
+  } else {
+    assert.throws(() => resolveCodexBin(env), /Codex CLI/);
+  }
+});
+
 test("an explicit executable wins and an invalid override never falls back", (t) => {
   const { root, put } = fixture(t);
   const env = { PATH: path.dirname(put("path/codex.exe")) };
