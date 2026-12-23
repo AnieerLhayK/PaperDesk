@@ -1,33 +1,10 @@
 const fs = require("fs"),
   path = require("path"),
   crypto = require("crypto");
-const rules = [
-  [
-    "通信/通感一体化 ISAC",
-    /\bISAC\b|integrated sensing|joint (?:radar|sensing)|通感一体化|感知与通信/i,
-  ],
-  [
-    "通信/智能通信",
-    /semantic communication|语义通信|智能通信|learning.{0,30}(?:wireless|communication|MIMO)|communication.{0,30}learning/i,
-  ],
-  ["通信/信道估计", /channel estimation|信道估计/i],
-  ["通信/波束赋形", /beamform|波束赋形/i],
-  ["通信/RIS", /reconfigurable intelligent surface|\bRIS\b|智能反射面/i],
-  ["通信/MIMO", /MIMO|多输入多输出/i],
-  ["深度学习/强化学习", /reinforcement learning|强化学习/i],
-  ["深度学习/Transformer", /Transformer|self.attention/i],
-  ["深度学习", /neural network|deep learning|神经网络|深度学习/i],
-  ["数学与优化", /optimization|convex|优化问题|凸优化/i],
-  ["通信", /wireless|communication|通信系统/i],
-];
-const base = [
-  "通信",
-  "通信/通感一体化 ISAC",
-  "通信/智能通信",
-  "深度学习",
-  "数学与优化",
-  "待分类",
-];
+const {
+  getProfile,
+  classifyPaper,
+} = require("./main/classification/profiles.cjs");
 function layout(items) {
   let lines = [],
     row = null;
@@ -51,7 +28,7 @@ function layout(items) {
   }
   return lines;
 }
-async function read(file, dir) {
+async function read(file, dir, options = {}) {
   const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const data = await fs.promises.readFile(file),
     id = crypto.createHash("sha256").update(data).digest("hex");
@@ -122,9 +99,10 @@ async function read(file, dir) {
         .join(" ");
     if (!title || title.length < 5 || title.length > 280)
       title = path.basename(file, path.extname(file));
-    const matched = rules
-      .filter(([_, r]) => r.test(title + " " + body.slice(0, 1700)))
-      .map(([k]) => k);
+    const { category, tags } = classifyPaper(
+      title + " " + body.slice(0, 1700),
+      options.profile || "default",
+    );
     const abstract = body.match(
       /(?:\babstract\b|摘\s*要)[\s:：—-]*([\s\S]{25,1800}?)(?:\n\s*(?:key\s*words|index terms|关\s*键\s*词|(?:I|1)[.、 ]|Introduction)|$)/i,
     )?.[1];
@@ -140,8 +118,8 @@ async function read(file, dir) {
       author: info.Author || "",
       year: body.match(/\b(?:19[89]|20[012])\d\b/)?.[0] || "",
       lang,
-      category: matched[0] || "待分类",
-      tags: matched.map((x) => x.split("/").pop()).slice(0, 6),
+      category,
+      tags,
       outline,
       summary: "",
       excerpt: (abstract || body.slice(0, 720)).replace(/\n/g, " "),
@@ -166,4 +144,4 @@ async function read(file, dir) {
     await doc.destroy();
   }
 }
-module.exports = { read, base };
+module.exports = { read, base: getProfile("default").base };

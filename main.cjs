@@ -4,15 +4,25 @@ const fs = require("fs"),
   { DatabaseSync } = require("node:sqlite");
 const ai = require("./ai.cjs"),
   papers = require("./papers.cjs");
-const test = process.argv.includes("--paperdesk-test"),
-  root = test ? path.join(__dirname, "tmp/test") : __dirname;
-const here = (...s) => path.join(root, ...s),
-  lib = here("Library"),
-  pdfDir = here("Library", "originals"),
-  cache = here("Cache"),
-  cwd = here("Cache", "ai");
-for (const d of [pdfDir, cwd, here("Backups")])
-  fs.mkdirSync(d, { recursive: true });
+const { resolveDataPaths } = require("./main/storage/paths.cjs");
+const { createIpcRegistry } = require("./main/ipc/registry.cjs");
+const { importPdfFile } = require("./main/services/import.cjs");
+const defaultUserDataDir = app.getPath("userData");
+const {
+  root,
+  lib,
+  pdfDir,
+  cache,
+  aiCwd: cwd,
+  backups,
+  isTest: test,
+} = resolveDataPaths({
+  argv: process.argv,
+  env: process.env,
+  appRoot: __dirname,
+  defaultUserDataDir,
+});
+for (const d of [pdfDir, cwd, backups]) fs.mkdirSync(d, { recursive: true });
 app.setPath("userData", cache);
 app.setPath("sessionData", cache);
 app.setPath("temp", cache);
@@ -41,7 +51,7 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(open)
     .catch((e) => {
-      fs.writeFileSync(here("error.log"), e.stack);
+      fs.writeFileSync(path.join(root, "error.log"), e.stack);
       dialog.showErrorBox("PaperDesk", e.message);
       app.quit();
     });
@@ -65,7 +75,7 @@ function stopRequest() {
 }
 async function open() {
   await providers.init();
-  db = new DatabaseSync(here("Library", "paperdesk.db"));
+  db = new DatabaseSync(path.join(lib, "paperdesk.db"));
   db.exec(
     "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL)",
   );
@@ -76,7 +86,7 @@ async function open() {
       .map((r) => [r.k, JSON.parse(r.v)]),
   );
   prefs = all.prefs || {
-    cats: papers.base,
+    cats: [...papers.base],
     paused: false,
     auto: true,
     theme: "light",
@@ -600,310 +610,317 @@ function paths(entries) {
   return out;
 }
 const permitted = new Set();
-ipcMain.handle("desk", async (e, op, a = {}) => {
-  if (e.sender !== win.webContents) throw Error("访问被拒绝");
-  const p = docs[a.id];
-  switch (op) {
-    case "priorityPage": {
-      const j = jobs.find((x) => x.id === p.id && x.type === "翻译");
-      if (
-        j &&
-        Number.isInteger(a.page) &&
-        p.pages[a.page - 1]?.trim() &&
-        !p.translations[a.page]
-      ) {
-        j.priorityPage = a.page;
-        save(p);
-        pump();
-      }
-      return;
-    }
-    case "stopFind":
-      searchController?.abort();
-      return;
-    case "findPaper": {
-      const finder = require("./finder.cjs").prepare(docs, a.q);
-      if (!a.ai || !finder.count)
-        return {
-          hits: finder.local,
-          answer: finder.local.length
-            ? "本地关键词匹配"
-            : "没有找到关键词匹配的论文。",
-        };
-      const controller = new AbortController();
-      searchController?.abort();
-      searchController = controller;
-      try {
-        const route = providers.resolve(prefs.chatSelection);
-        if (route.revision && a.confirmed !== route.revision)
-          throw Error("请确认当前外部模型");
-        const waiting = preempt() || runningDone;
-        save();
-        await waiting;
-        controller.signal.throwIfAborted();
-        const raw = await askRoute(
-          route,
-          finder.prompt,
-          null,
-          controller.signal,
-        );
-        const result = finder.parse(raw);
-        return {
-          ...result,
-          extra: finder.local
-            .filter((x) => x.local || !result.hits.length)
-            .filter((x) => !result.hits.some((y) => y.id === x.id)),
-          count: finder.count,
-        };
-      } catch (e) {
-        return {
-          hits: finder.local,
-          answer:
-            "AI 暂未完成，以下是本地匹配结果。" +
-            (e instanceof SyntaxError
-              ? "请换个说法重试。"
-              : e.message.slice(0, 130)),
-        };
-      } finally {
-        if (searchController === controller) {
-          searchController = null;
-          if (!exiting) {
-            save();
-            pump();
-          }
-        }
-      }
-    }
-    case "highlight":
-      return changeMark(p, a);
-    case "annotations":
-      return annotate(a);
-    case "readingFiles": {
-      const folder = reading.directory(lib, p);
-      fs.mkdirSync(folder, { recursive: true });
-      if (!syncReading(p)) throw Error("无法写入阅读资料");
-      const err = await shell.openPath(folder);
-      if (err) throw Error(err);
-      return;
-    }
-    case "models":
-      return { ...providers.catalog(), selection: prefs.chatSelection };
-    case "discoverModels":
-      return providers.discover(a);
-    case "configureApi": {
-      if (running?.route?.provider === a.provider)
-        throw Error("请先等待该服务完成当前提问或取消任务");
-      const catalog = await providers.configure(a);
-      const route = currentRoute();
-      if (route) reportModelChange(null, route);
-      else save();
-      return catalog;
-    }
-    case "pickModel": {
-      const { provider, model, effort } = a;
-      const previous = currentRoute();
-      const route = providers.resolve({ provider, model, effort });
-      prefs.chatSelection = { provider, model, effort };
-      reportModelChange(previous, route);
-      return prefs.chatSelection;
-    }
-    case "state":
-      return snapshot(a.q);
-    case "info":
-      return p;
-    case "pdf":
-      if (p) return fs.promises.readFile(path.join(pdfDir, p.id + ".pdf"));
-      break;
-    case "choose": {
-      const sel = await dialog.showOpenDialog(win, {
-        properties: [
-          a.folder ? "openDirectory" : "openFile",
-          "multiSelections",
-        ],
-        filters: [{ name: "PDF 论文", extensions: ["pdf"] }],
-      });
-      const files = paths(sel.filePaths);
-      files.forEach((f) => permitted.add(f));
-      return files;
-    }
-    case "drop": {
-      const files = paths(a.files);
-      files.forEach((f) => permitted.add(f));
-      return files;
-    }
-    case "import": {
-      if (!permitted.has(a.file)) throw Error("请重新选择文件");
-      const item = await papers.read(a.file, pdfDir);
-      if (docs[item.id]) return docs[item.id].trash ? "已在回收站" : "重复";
-      item.status = a.read ? 2 : 0;
-      item.local = !!a.local;
-      docs[item.id] = item;
-      folders(item.category);
-      if (!item.local) schedule(item);
-      save(item);
-      pump();
-      return "成功";
-    }
-    case "edit":
-      if (a.category) {
-        p.category = cat(a.category);
-        folders(p.category);
-        p.manual = true;
-      }
-      if (a.title) {
-        p.title = a.title.trim() || p.title;
-        p.manual = true;
-        p.author = a.author;
-        p.year = a.year;
-        p.doi = a.doi;
-        p.venue = a.venue;
-        p.tags = a.tags;
-        p.lang = a.lang;
-        if (p.lang !== "英文") {
-          jobs = jobs.filter((j) => j.id !== p.id || j.type !== "翻译");
-          if (running?.id === p.id && running.type === "翻译") ai.stop();
-        }
-      }
-      for (const k of ["star", "notes", "trash"]) if (k in a) p[k] = a[k];
-      if (a.page) p.page = Math.min(Math.max(1, a.page), p.total);
-      if (a.visit) {
-        p.visited = Date.now();
-        if (p.status === 0) p.status = 1;
-      }
-      if ([0, 1, 2].includes(a.status)) p.status = a.status;
-      if (p.trash && running?.id === p.id) {
-        running.cancelled = true;
-        stopRequest();
-      }
+const registry = createIpcRegistry();
+registry.registerMany({
+  async priorityPage(a) {
+    const p = docs[a.id];
+    const j = jobs.find((x) => x.id === p.id && x.type === "翻译");
+    if (
+      j &&
+      Number.isInteger(a.page) &&
+      p.pages[a.page - 1]?.trim() &&
+      !p.translations[a.page]
+    ) {
+      j.priorityPage = a.page;
       save(p);
-      if (a.title || "notes" in a) syncReading(p);
       pump();
-      break;
-    case "folder": {
-      const old = a.old,
-        next = cat(a.name);
-      if (!old) folders(next);
-      else {
-        const maps = (x) => x === old || x.startsWith(old + "/"),
-          to = (x) => (a.name ? next + x.slice(old.length) : "待分类");
-        prefs.cats = prefs.cats
-          .filter((x) => !maps(x))
-          .concat(prefs.cats.filter(maps).map(to));
-        for (const item of Object.values(docs))
-          if (maps(item.category)) {
-            item.category = to(item.category);
-            item.manual = true;
-            set(item.id, item);
-          }
-        for (const k of [...prefs.cats]) folders(k);
-        prefs.cats = [...new Set(prefs.cats.concat("待分类"))];
-      }
-      save();
-      break;
     }
-    case "prefs":
-      for (const k of ["theme", "auto", "paused", "consent"])
-        if (k in a) prefs[k] = a[k];
-      if (a.paused) preempt();
+    return;
+  },
+  async stopFind() {
+    searchController?.abort();
+    return;
+  },
+  async findPaper(a) {
+    const finder = require("./finder.cjs").prepare(docs, a.q);
+    if (!a.ai || !finder.count)
+      return {
+        hits: finder.local,
+        answer: finder.local.length
+          ? "本地关键词匹配"
+          : "没有找到关键词匹配的论文。",
+      };
+    const controller = new AbortController();
+    searchController?.abort();
+    searchController = controller;
+    try {
+      const route = providers.resolve(prefs.chatSelection);
+      if (route.revision && a.confirmed !== route.revision)
+        throw Error("请确认当前外部模型");
+      const waiting = preempt() || runningDone;
+      save();
+      await waiting;
+      controller.signal.throwIfAborted();
+      const raw = await askRoute(route, finder.prompt, null, controller.signal);
+      const result = finder.parse(raw);
+      return {
+        ...result,
+        extra: finder.local
+          .filter((x) => x.local || !result.hits.length)
+          .filter((x) => !result.hits.some((y) => y.id === x.id)),
+        count: finder.count,
+      };
+    } catch (e) {
+      return {
+        hits: finder.local,
+        answer:
+          "AI 暂未完成，以下是本地匹配结果。" +
+          (e instanceof SyntaxError
+            ? "请换个说法重试。"
+            : e.message.slice(0, 130)),
+      };
+    } finally {
+      if (searchController === controller) {
+        searchController = null;
+        if (!exiting) {
+          save();
+          pump();
+        }
+      }
+    }
+  },
+  async highlight(a) {
+    const p = docs[a.id];
+    return changeMark(p, a);
+  },
+  async annotations(a) {
+    return annotate(a);
+  },
+  async readingFiles(a) {
+    const p = docs[a.id];
+    const folder = reading.directory(lib, p);
+    fs.mkdirSync(folder, { recursive: true });
+    if (!syncReading(p)) throw Error("无法写入阅读资料");
+    const err = await shell.openPath(folder);
+    if (err) throw Error(err);
+    return;
+  },
+  async models() {
+    return { ...providers.catalog(), selection: prefs.chatSelection };
+  },
+  async discoverModels(a) {
+    return providers.discover(a);
+  },
+  async configureApi(a) {
+    if (running?.route?.provider === a.provider)
+      throw Error("请先等待该服务完成当前提问或取消任务");
+    const catalog = await providers.configure(a);
+    const route = currentRoute();
+    if (route) reportModelChange(null, route);
+    else save();
+    return catalog;
+  },
+  async pickModel(a) {
+    const { provider, model, effort } = a;
+    const previous = currentRoute();
+    const route = providers.resolve({ provider, model, effort });
+    prefs.chatSelection = { provider, model, effort };
+    reportModelChange(previous, route);
+    return prefs.chatSelection;
+  },
+  async state(a) {
+    return snapshot(a.q);
+  },
+  async info(a) {
+    const p = docs[a.id];
+    return p;
+  },
+  async pdf(a) {
+    const p = docs[a.id];
+    if (p) return fs.promises.readFile(path.join(pdfDir, p.id + ".pdf"));
+  },
+  async choose(a) {
+    const sel = await dialog.showOpenDialog(win, {
+      properties: [a.folder ? "openDirectory" : "openFile", "multiSelections"],
+      filters: [{ name: "PDF 论文", extensions: ["pdf"] }],
+    });
+    const files = paths(sel.filePaths);
+    files.forEach((f) => permitted.add(f));
+    return files;
+  },
+  async drop(a) {
+    const files = paths(a.files);
+    files.forEach((f) => permitted.add(f));
+    return files;
+  },
+  async import(a) {
+    if (!permitted.has(a.file)) throw Error("请重新选择文件");
+    return importPdfFile({
+      file: a.file,
+      pdfDir,
+      docs,
+      readPaper: papers.read,
+      folders,
+      schedule,
+      save,
+      pump,
+      read: a.read,
+      local: a.local,
+    });
+  },
+  async edit(a) {
+    const p = docs[a.id];
+    if (a.category) {
+      p.category = cat(a.category);
+      folders(p.category);
+      p.manual = true;
+    }
+    if (a.title) {
+      p.title = a.title.trim() || p.title;
+      p.manual = true;
+      p.author = a.author;
+      p.year = a.year;
+      p.doi = a.doi;
+      p.venue = a.venue;
+      p.tags = a.tags;
+      p.lang = a.lang;
+      if (p.lang !== "英文") {
+        jobs = jobs.filter((j) => j.id !== p.id || j.type !== "翻译");
+        if (running?.id === p.id && running.type === "翻译") ai.stop();
+      }
+    }
+    for (const k of ["star", "notes", "trash"]) if (k in a) p[k] = a[k];
+    if (a.page) p.page = Math.min(Math.max(1, a.page), p.total);
+    if (a.visit) {
+      p.visited = Date.now();
+      if (p.status === 0) p.status = 1;
+    }
+    if ([0, 1, 2].includes(a.status)) p.status = a.status;
+    if (p.trash && running?.id === p.id) {
+      running.cancelled = true;
+      stopRequest();
+    }
+    save(p);
+    if (a.title || "notes" in a) syncReading(p);
+    pump();
+  },
+  async folder(a) {
+    const old = a.old,
+      next = cat(a.name);
+    if (!old) folders(next);
+    else {
+      const maps = (x) => x === old || x.startsWith(old + "/"),
+        to = (x) => (a.name ? next + x.slice(old.length) : "待分类");
+      prefs.cats = prefs.cats
+        .filter((x) => !maps(x))
+        .concat(prefs.cats.filter(maps).map(to));
+      for (const item of Object.values(docs))
+        if (maps(item.category)) {
+          item.category = to(item.category);
+          item.manual = true;
+          set(item.id, item);
+        }
+      for (const k of [...prefs.cats]) folders(k);
+      prefs.cats = [...new Set(prefs.cats.concat("待分类"))];
+    }
+    save();
+  },
+  async prefs(a) {
+    for (const k of ["theme", "auto", "paused", "consent"])
+      if (k in a) prefs[k] = a[k];
+    if (a.paused) preempt();
 
-      save();
-      pump();
-      break;
-    case "auth":
-      auth = ai.status(cwd);
-      save();
-      return auth;
-    case "start":
-      if (["问答", "整理笔记"].includes(a.type)) {
-        const route = providers.resolve(
-          a.selection || prefs.chatSelection,
-          !!a.image,
-        );
-        if (route.provider !== "codex" && a.confirmed !== route.revision)
-          throw Error("API 连接已变化，请重新确认");
-        if (a.type === "整理笔记" && !p.chat[a.answerIndex])
-          throw Error("未找到要整理的回答");
-        add(p, a.type, {
-          answerIndex: a.answerIndex,
-          route,
-          q: a.q,
-          quote: a.quote || "",
-          page: a.page,
-          image: a.image,
-        });
-        preempt();
-      } else if (["摘要", "翻译"].includes(a.type)) add(p, a.type);
-      save(p);
-      pump();
-      break;
-    case "task": {
-      const j = jobs.find((j) => j.key === a.key);
-      if (!j) return;
-      if (a.remove) {
-        jobs = jobs.filter((x) => x !== j);
-        if (j === running) stopRequest();
-      } else {
-        delete j.error;
-        if (!interactive(j)) prefs.paused = false;
-      }
-      save();
-      pump();
-      break;
-    }
-    case "reveal":
-      return shell.openPath(lib);
-    case "backup": {
-      const dest = here(
-        "Backups",
-        new Date().toISOString().replace(/[:.]/g, "-"),
+    save();
+    pump();
+  },
+  async auth() {
+    auth = ai.status(cwd);
+    save();
+    return auth;
+  },
+  async start(a) {
+    const p = docs[a.id];
+    if (["问答", "整理笔记"].includes(a.type)) {
+      const route = providers.resolve(
+        a.selection || prefs.chatSelection,
+        !!a.image,
       );
-      fs.mkdirSync(dest);
-      db.exec(
-        "VACUUM INTO '" +
-          path.join(dest, "paperdesk.db").replaceAll("'", "''") +
-          "'",
+      if (route.provider !== "codex" && a.confirmed !== route.revision)
+        throw Error("API 连接已变化，请重新确认");
+      if (a.type === "整理笔记" && !p.chat[a.answerIndex])
+        throw Error("未找到要整理的回答");
+      add(p, a.type, {
+        answerIndex: a.answerIndex,
+        route,
+        q: a.q,
+        quote: a.quote || "",
+        page: a.page,
+        image: a.image,
+      });
+      preempt();
+    } else if (["摘要", "翻译"].includes(a.type)) add(p, a.type);
+    save(p);
+    pump();
+  },
+  async task(a) {
+    const j = jobs.find((j) => j.key === a.key);
+    if (!j) return;
+    if (a.remove) {
+      jobs = jobs.filter((x) => x !== j);
+      if (j === running) stopRequest();
+    } else {
+      delete j.error;
+      if (!interactive(j)) prefs.paused = false;
+    }
+    save();
+    pump();
+  },
+  async reveal() {
+    return shell.openPath(lib);
+  },
+  async backup() {
+    const dest = path.join(
+      backups,
+      new Date().toISOString().replace(/[:.]/g, "-"),
+    );
+    fs.mkdirSync(dest);
+    db.exec(
+      "VACUUM INTO '" +
+        path.join(dest, "paperdesk.db").replaceAll("'", "''") +
+        "'",
+    );
+    await fs.promises.cp(pdfDir, path.join(dest, "originals"), {
+      recursive: true,
+    });
+    if (fs.existsSync(path.join(lib, "reading")))
+      await fs.promises.cp(
+        path.join(lib, "reading"),
+        path.join(dest, "reading"),
+        { recursive: true },
       );
-      await fs.promises.cp(pdfDir, path.join(dest, "originals"), {
-        recursive: true,
-      });
-      if (fs.existsSync(path.join(lib, "reading")))
-        await fs.promises.cp(
-          path.join(lib, "reading"),
-          path.join(dest, "reading"),
-          { recursive: true },
-        );
-      return dest;
-    }
-    case "bib": {
-      const file = await dialog.showSaveDialog(win, {
-        defaultPath: here("Library", "papers.bib"),
-      });
-      if (!file.canceled)
-        fs.writeFileSync(
-          file.filePath,
-          Object.values(docs)
-            .filter((x) => !x.trash)
-            .map(
-              (x) =>
-                "@misc{paper" +
-                x.id.slice(0, 10) +
-                ",\n" +
-                ["title", "author", "year", "doi", "venue"]
-                  .filter((k) => x[k])
-                  .map(
-                    (k) =>
-                      "  " +
-                      (k === "venue" ? "howpublished" : k) +
-                      " = {" +
-                      String(x[k]).replace(/[{}]/g, "") +
-                      "}",
-                  )
-                  .join(",\n") +
-                "\n}",
-            )
-            .join("\n\n"),
-        );
-      break;
-    }
-  }
+    return dest;
+  },
+  async bib() {
+    const file = await dialog.showSaveDialog(win, {
+      defaultPath: path.join(lib, "papers.bib"),
+    });
+    if (!file.canceled)
+      fs.writeFileSync(
+        file.filePath,
+        Object.values(docs)
+          .filter((x) => !x.trash)
+          .map(
+            (x) =>
+              "@misc{paper" +
+              x.id.slice(0, 10) +
+              ",\n" +
+              ["title", "author", "year", "doi", "venue"]
+                .filter((k) => x[k])
+                .map(
+                  (k) =>
+                    "  " +
+                    (k === "venue" ? "howpublished" : k) +
+                    " = {" +
+                    String(x[k]).replace(/[{}]/g, "") +
+                    "}",
+                )
+                .join(",\n") +
+              "\n}",
+          )
+          .join("\n\n"),
+      );
+  },
+});
+registry.attach(ipcMain, "desk", {
+  isAllowedSender: (sender) => !!win && sender === win.webContents,
 });

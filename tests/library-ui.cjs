@@ -4,9 +4,8 @@ const fs = require("node:fs"),
 const { DatabaseSync } = require("node:sqlite");
 const { _electron } = require("playwright-core");
 const project = path.resolve(__dirname, "..");
-fs.mkdirSync(path.join(project, "tmp"), { recursive: true });
-const dir = fs.mkdtempSync(path.join(project, "tmp", "library-ui-"));
-const dbDir = path.join(dir, "tmp", "test", "Library");
+const { stageTestApp, testLaunchOptions } = require("./helpers/stage-app.cjs");
+const { dir, libDir: dbDir } = stageTestApp(project, "library-ui-");
 fs.mkdirSync(dbDir, { recursive: true });
 const db = new DatabaseSync(path.join(dbDir, "paperdesk.db"));
 db.exec("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)");
@@ -51,27 +50,12 @@ for (let i = 0; i < 5; i++) {
   });
 }
 db.close();
-for (const name of [
-  "main.cjs",
-  "papers.cjs",
-  "ai.cjs",
-  "providers.cjs",
-  "reading.cjs",
-  "preload.cjs",
-  "package.json",
-])
-  fs.copyFileSync(path.join(project, name), path.join(dir, name));
-fs.cpSync(path.join(project, "ui"), path.join(dir, "ui"), { recursive: true });
-fs.symlinkSync(
-  path.join(project, "node_modules"),
-  path.join(dir, "node_modules"),
-  "junction",
-);
+
 (async () => {
   let app;
   try {
     app = await _electron.launch({
-      args: [dir, "--paperdesk-test"],
+      ...testLaunchOptions(dir),
       timeout: 16000,
     });
     const w = await app.firstWindow();
@@ -173,7 +157,6 @@ fs.symlinkSync(
     );
   } finally {
     if (app) await app.close();
-    fs.unlinkSync(path.join(dir, "node_modules"));
   }
 })().catch((e) => {
   console.error(e);

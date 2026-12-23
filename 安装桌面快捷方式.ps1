@@ -1,3 +1,4 @@
+param([string]$DataDir = '')
 $ErrorActionPreference = 'Stop'
 $base = $PSScriptRoot
 $exe = Join-Path $base 'node_modules\electron\dist\electron.exe'
@@ -10,6 +11,9 @@ if ((Test-Path -LiteralPath $dest) -and $link.TargetPath -ne $exe) {throw 'Short
 $link.TargetPath = $exe
 $link.WorkingDirectory = $base
 $link.Arguments = '"' + $base + '"'
+if (![string]::IsNullOrWhiteSpace($DataDir)) {
+    $link.Arguments += ' --data-dir "' + $DataDir + '"'
+}
 $link.Description = 'PaperDesk'
 $link.Save()
 $shell.CreateShortcut($dest) | Select-Object FullName,TargetPath,Arguments,IconLocation,WorkingDirectory | Format-List

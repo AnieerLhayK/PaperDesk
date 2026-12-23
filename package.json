@@ -5,6 +5,7 @@
   "main": "main.cjs",
   "private": true,
   "scripts": {
+    "test": "node tests/run-all.cjs",
     "start": "electron ."
   },
   "dependencies": {

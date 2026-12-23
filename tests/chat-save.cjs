@@ -4,31 +4,11 @@ const fs = require("node:fs"),
 const { _electron } = require("playwright-core"),
   { PDFDocument } = require("pdf-lib");
 const root = path.resolve(__dirname, "..");
-fs.mkdirSync(path.join(root, "tmp"), { recursive: true });
-const dir = fs.mkdtempSync(path.join(root, "tmp", "chat-test-"));
-const data = path.join(dir, "tmp/test"),
-  lib = path.join(data, "Library");
-for (const file of [
-  "main.cjs",
-  "package.json",
-  "providers.cjs",
-  "reading.cjs",
-  "preload.cjs",
-  "papers.cjs",
-  "ai.cjs",
-  "finder.cjs",
-])
-  fs.copyFileSync(path.join(root, file), path.join(dir, file));
-fs.cpSync(path.join(root, "ui"), path.join(dir, "ui"), { recursive: true });
-fs.symlinkSync(
-  path.join(root, "node_modules"),
-  path.join(dir, "node_modules"),
-  "junction",
-);
+const { stageTestApp, testLaunchOptions } = require("./helpers/stage-app.cjs");
+const { dir, dataDir: data, libDir: lib } = stageTestApp(root, "chat-test-");
 fs.appendFileSync(
   path.join(dir, "ai.cjs"),
   [
-    "const realAsk=module.exports.ask;",
     "module.exports.status=()=> 'ChatGPT 已登录';",
     "module.exports.ask=async(prompt,cwd,img,route,signal)=>{if(prompt.includes('候选：'))return JSON.stringify({answer:'找到一篇',matches:[{id:1,reason:'two antennas'}]});if(prompt.includes('整理同一篇'))return '## 合并后的笔记\\n\\n旧笔记与新观点，公式 $x^2$';if(prompt.includes('依据论文用中文回答'))return route.model+' '+route.effort;if(prompt.includes('严格 JSON'))return JSON.stringify({summary:'模拟精读摘要'});if(prompt.includes('第2页')&&!require('fs').existsSync('" +
       path.join(dir, "continue").replaceAll("\\", "/") +
@@ -37,18 +17,11 @@ fs.appendFileSync(
       "')){clearInterval(t);resolve('模拟译文2')}},100);signal.addEventListener('abort',()=>{clearInterval(t);reject(Error('interrupted'))},{once:true})});return '模拟译文'+(prompt.includes('第2页')?'2':'1')};",
   ].join("\n"),
 );
-const testConfig = path.join(dir, "codex-fixture");
+const testConfig = path.join(dir, ".codex");
 fs.mkdirSync(testConfig);
 fs.writeFileSync(
   path.join(testConfig, "config.toml"),
   'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "medium"\n',
-);
-const providerFile = path.join(dir, "providers.cjs");
-fs.writeFileSync(
-  providerFile,
-  fs
-    .readFileSync(providerFile, "utf8")
-    .replace('path.join(os.homedir(), ".codex")', JSON.stringify(testConfig)),
 );
 let app, w;
 const errors = [];
@@ -61,7 +34,7 @@ async function until(test) {
 }
 async function launch() {
   app = await _electron.launch({
-    args: [dir, "--paperdesk-test"],
+    ...testLaunchOptions(dir),
     timeout: 18000,
   });
   w = await app.firstWindow();
@@ -169,6 +142,10 @@ function mockServer() {
         );
     fs.writeFileSync(f, await pdf.save());
     await launch();
+    await assert.rejects(
+      w.evaluate((file) => desk.call("import", { file }), f),
+      /请重新选择文件/,
+    );
     await w.evaluate(async (file) => {
       await desk.call("drop", { files: [file] });
       await desk.call("prefs", { consent: true });
@@ -200,7 +177,6 @@ function mockServer() {
       await w.locator("#chatModel option:checked").innerText(),
       "GPT-6.2-Sol",
     );
-    await w.screenshot({ path: path.join(root, "tmp", "picker-test.png") });
     await w.selectOption("#chatModel", { label: "跟随 Codex 默认" });
     await click("refreshModels");
     await w.waitForTimeout(250);
@@ -468,8 +444,6 @@ function mockServer() {
     );
   } finally {
     if (app) await app.close();
-    fs.unlinkSync(path.join(dir, "node_modules"));
-    console.log(dir);
   }
 })().catch((e) => {
   console.error(e);
