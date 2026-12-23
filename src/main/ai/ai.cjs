@@ -105,17 +105,33 @@ function ask(prompt, cwd, img, route, signal) {
       ...(route?.model ? ["--model", route.model] : []),
       "--json",
     ];
-    const pic = path.join(cwd, "selection.png");
-    if (img) {
-      fs.writeFileSync(pic, Buffer.from(img.split(",")[1], "base64"));
-      args.push("-i", pic);
+    const files = [];
+    function cleanup() {
+      for (const file of files)
+        try {
+          fs.rmSync(file, { force: true });
+        } catch (error) {
+          console.warn("清理截图失败", error.code);
+        }
     }
     const started = Date.now();
-    const child = childProcess.spawn(resolved.bin, [...args, "-"], {
-      ...o,
-      signal,
-      timeout: 320000,
-    });
+    let child;
+    try {
+      for (const data of img ? [img].flat() : []) {
+        const file = path.join(cwd, require("node:crypto").randomUUID() + ".png");
+        files.push(file);
+        fs.writeFileSync(file, Buffer.from(data.split(",")[1], "base64"));
+        args.push("-i", file);
+      }
+      child = childProcess.spawn(resolved.bin, [...args, "-"], {
+        ...o,
+        signal,
+        timeout: 320000,
+      });
+    } catch (error) {
+      cleanup();
+      return reject(error);
+    }
     if (!signal) active = child;
     let out = "",
       err = "";
@@ -126,9 +142,9 @@ function ask(prompt, cwd, img, route, signal) {
     });
     child.stdin.on("error", () => {});
     child.on("close", (code) => {
+      cleanup();
       if (active === child) active = null;
       if (signal?.aborted) return reject(Error("请求已中止"));
-      if (img) fs.rmSync(pic, { force: true });
       let answer = "",
         issue = "",
         usedTool = false;

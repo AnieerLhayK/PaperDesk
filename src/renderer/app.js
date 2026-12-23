@@ -69,7 +69,9 @@ let state,
   zoom = 1,
   side = 0,
   quote = "",
-  image = "",
+  attachments = [],
+  pendingImages = 0,
+  draftVersion = 0,
   drawing = false,
   serial = 0,
   files = [],
@@ -1036,7 +1038,9 @@ async function open(id) {
   mode = 0;
   side = 0;
   zoom = 1;
-  quote = image = $("question").value = "";
+  draftVersion++;
+  attachments = [];
+  quote = $("question").value = "";
   $("notes").value = p.notes;
   dirty = false;
   $("saved").textContent = "保存在本地";
@@ -1425,12 +1429,60 @@ function crop(e) {
         c.width,
         c.height,
       );
-      image = c.toDataURL("image/png");
-      quote = "第 " + p.page + " 页截图";
-      compose();
+      addImages([
+        async () => ({ data: c.toDataURL(), name: "第 " + p.page + " 页截图" }),
+      ]);
     }
   };
 }
+async function addImages(items) {
+  if (attachments.length + pendingImages + items.length > 8) {
+    flash("一次最多添加 8 张图片");
+    return false;
+  }
+  const version = draftVersion;
+  pendingImages += items.length;
+  try {
+    const added = [];
+    for (const make of items) added.push(await make());
+    if (version !== draftVersion || !p) return false;
+    for (const item of added)
+      if (!attachments.some((x) => x.data === item.data))
+        attachments.push(item);
+    compose();
+    return true;
+  } catch (e) {
+    flash("图片读取失败：" + e.message);
+    return false;
+  } finally {
+    pendingImages -= items.length;
+  }
+}
+$("question").onpaste = (e) => {
+  const files = Array.from(e.clipboardData.files).filter((f) =>
+    f.type.startsWith("image/"),
+  );
+  if (!files.length) return;
+  e.preventDefault();
+  addImages(
+    files.map((file) => async () => {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(
+        1,
+        Math.sqrt(8000000 / (bitmap.width * bitmap.height)),
+      );
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      canvas
+        .getContext("2d")
+        .drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      return { data: canvas.toDataURL(), name: "粘贴截图" };
+    }),
+  );
+};
+
 function compose() {
   side = 0;
   const hidden = $("assistant").hidden;
@@ -1600,6 +1652,20 @@ function chat() {
           ),
       )
       .join("");
+  $("attachments").innerHTML = attachments
+    .map(
+      (x, i) =>
+        '<div class="attachment"><img src="' +
+        x.data +
+        '"><small class="clip" title="' +
+        esc(x.caption || x.name) +
+        '">' +
+        esc(x.name) +
+        "</small>" +
+        btn("removeImage", "", "x", "", String(i), "移除图片") +
+        "</div>",
+    )
+    .join("");
   $("quoted").innerHTML = quote
     ? '<div class="row"><small class="clip">' +
       esc(quote) +
@@ -1634,8 +1700,10 @@ function enableAI(fn, permission) {
   } else return fn();
 }
 function send() {
+  if (pendingImages) return flash("图片正在载入，请稍候");
+  const image = attachments.length ? attachments.map((x) => x.data) : undefined;
   const question =
-    $("question").value.trim() || (image ? "解释截图中的内容" : "");
+    $("question").value.trim() || (image ? "请结合论文解释所附图片" : "");
   if (!question) return;
   if (
     state.jobs.some(
@@ -1662,7 +1730,15 @@ function send() {
         confirmed: permission?.revision,
         type: "问答",
         q: question,
-        quote,
+        quote: [
+          quote,
+          ...attachments.map(
+            (x, i) =>
+              "附件 " + (i + 1) + "：" + x.name + " " + (x.caption || ""),
+          ),
+        ]
+          .filter(Boolean)
+          .join("\n"),
         image,
         page: p.page,
       });
@@ -1670,7 +1746,9 @@ function send() {
       return flash(e.message.replace(/^.*Error: /, ""));
     }
     if (p?.id !== id) return;
-    quote = image = $("question").value = "";
+    draftVersion++;
+    attachments = [];
+    quote = $("question").value = "";
     chat();
     $("discussion").scrollTop = $("discussion").scrollHeight;
   }, permission);
@@ -2031,8 +2109,11 @@ async function action(k, v) {
       return send();
     case "send":
       return send();
+    case "removeImage":
+      attachments.splice(+v, 1);
+      return chat();
     case "clear":
-      quote = image = "";
+      quote = "";
       chat();
       break;
     case "confirmAI":
@@ -2062,7 +2143,6 @@ async function action(k, v) {
       } else if (k === "note") appendNote("第 " + p.page + " 页\n" + text);
       else {
         quote = text;
-        image = "";
         compose();
         if (k === "translate") {
           $("question").value = "请翻译选中的段落";

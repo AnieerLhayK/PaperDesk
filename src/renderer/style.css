@@ -776,6 +776,33 @@ dialog .actions {
   margin: 10px 0;
   color: var(--muted);
 }
+#attachments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
+  gap: 5px;
+  max-height: 145px;
+  overflow: auto;
+}
+.attachment {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px;
+  background: var(--soft);
+  border-radius: 8px;
+}
+.attachment img {
+  width: 54px;
+  height: 44px;
+  object-fit: contain;
+  background: white;
+  border-radius: 4px;
+}
+.attachment small {
+  flex: 1;
+  min-width: 0;
+}
+
 #compose {
   margin: 10px 14px 16px;
   padding: 12px;

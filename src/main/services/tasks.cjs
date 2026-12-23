@@ -347,6 +347,20 @@ function createTaskService({
   function start(a) {
     const p = docs[a.id];
     if (["问答", "整理笔记"].includes(a.type)) {
+      if (a.image) {
+        const images = Array.isArray(a.image) ? a.image : [a.image];
+        if (
+          !images.length ||
+          images.length > 8 ||
+          images.some(
+            (x) =>
+              typeof x !== "string" ||
+              !x.startsWith("data:image/png;base64,iVBOR"),
+          ) ||
+          images.reduce((n, x) => n + x.length, 0) > 32000000
+        )
+          throw Error("最多 8 张 PNG，合计不超过约 24 MB");
+      }
       const route = providers.resolve(
         a.selection || prefs.chatSelection,
         !!a.image,

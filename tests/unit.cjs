@@ -666,6 +666,12 @@ test("login probes distinguish authentication, logout, timeout and execution fai
   }
   assert.equal(spawn.mock.callCount(), 0);
   await assert.rejects(ai.ask("test", root), /mock exec/);
+  const png = "data:image/png;base64,iVBORw0KGgo=";
+  await assert.rejects(ai.ask("images", root, [png, png]), /mock exec/);
+  const argv = spawn.mock.calls[1].arguments[1];
+  const pics = argv.filter((_, i) => argv[i - 1] === "-i");
+  assert.equal(new Set(pics).size, 2);
+  for (const file of pics) assert.equal(fs.existsSync(file), false);
   const [file, args, options] = spawn.mock.calls[0].arguments;
   assert.equal(file, fs.realpathSync(bin));
   assert.equal(args[0], "exec");

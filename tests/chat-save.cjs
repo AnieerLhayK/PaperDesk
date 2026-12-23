@@ -10,7 +10,7 @@ fs.appendFileSync(
   path.join(dir, "src", "main", "ai", "ai.cjs"),
   [
     "module.exports.status=()=> 'ChatGPT 已登录';",
-    "module.exports.ask=async(prompt,cwd,img,route,signal)=>{if(prompt.includes('候选：'))return JSON.stringify({answer:'找到一篇',matches:[{id:1,reason:'two antennas'}]});if(prompt.includes('整理同一篇'))return '## 合并后的笔记\\n\\n旧笔记与新观点，公式 $x^2$';if(prompt.includes('依据论文用中文回答'))return route.model+' '+route.effort;if(prompt.includes('严格 JSON'))return JSON.stringify({summary:'模拟精读摘要'});if(prompt.includes('第2页')&&!require('fs').existsSync('" +
+    "module.exports.ask=async(prompt,cwd,img,route,signal)=>{if(prompt.includes('候选：'))return JSON.stringify({answer:'找到一篇',matches:[{id:1,reason:'two antennas'}]});if(prompt.includes('整理同一篇'))return '## 合并后的笔记\\n\\n旧笔记与新观点，公式 $x^2$';if(prompt.includes('依据论文用中文回答'))return route.model+' '+route.effort+' images:'+img?.length;if(prompt.includes('严格 JSON'))return JSON.stringify({summary:'模拟精读摘要'});if(prompt.includes('第2页')&&!require('fs').existsSync('" +
       path.join(dir, "continue").replaceAll("\\", "/") +
       "'))return new Promise((resolve,reject)=>{const t=setInterval(()=>{if(require('fs').existsSync('" +
       path.join(dir, "continue").replaceAll("\\", "/") +
@@ -422,13 +422,35 @@ function mockServer() {
     await until(async () => !(await desk.call("state")).jobs.length);
     assert.equal((await get()).translations[2].trim(), "模拟译文2");
     await w.selectOption("#chatModel", { label: "GPT-6.2-Sol" });
+    async function pasteImage() {
+      await w.evaluate(async () => {
+        const c = document.createElement("canvas");
+        const data = new DataTransfer();
+        data.items.add(
+          new File(
+            [await new Promise((resolve) => c.toBlob(resolve))],
+            "test.png",
+            { type: "image/png" },
+          ),
+        );
+        document
+          .querySelector("#question")
+          .dispatchEvent(new ClipboardEvent("paste", { clipboardData: data }));
+      });
+    }
+    await pasteImage();
+    await w.waitForSelector(".attachment img");
+    await click("removeImage");
+    await w.waitForSelector(".attachment", { state: "detached" });
+    await pasteImage();
+    await w.waitForSelector(".attachment img");
     await w.fill("#question", "测试路由");
     await click("send");
     await until(async () => {
       let s = await desk.call("state");
       return (await desk.call("info", { id: s.list[0].id })).chat.length === 2;
     });
-    assert.equal((await get()).chat[1].a, "gpt-6.2-sol medium");
+    assert.equal((await get()).chat[1].a, "gpt-6.2-sol medium images:1");
     await click("saveAnswer");
     await until(async () => {
       const s = await desk.call("state");
