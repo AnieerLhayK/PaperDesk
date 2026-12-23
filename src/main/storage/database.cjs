@@ -47,6 +47,8 @@ function openDatabase(lib) {
     set,
     save,
     backup,
+    exec: (sql) => db.exec(sql),
+    prepare: (sql) => db.prepare(sql),
     checkpoint: () => db.exec("PRAGMA wal_checkpoint(PASSIVE)"),
     close: () => db.close(),
   };

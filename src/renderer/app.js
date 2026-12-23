@@ -33,7 +33,17 @@ const icon = (n) => (n ? '<i data-lucide="' + n + '"></i>' : ""),
     esc(label) +
     "</button>";
 import { modelControls } from "./models.js";
+import { mountZotero } from "./connectors/zotero.js";
 const modelUI = modelControls({ $, call, esc, show, close, flash, btn });
+const zoteroUI = mountZotero({
+  $,
+  call,
+  esc,
+  show,
+  close,
+  flash,
+  refreshLibrary: () => load(),
+});
 const statuses = ["未读", "在读", "已读"],
   views = [
     ["全部论文", "library-big"],
@@ -1745,6 +1755,8 @@ async function action(k, v) {
       break;
     case "firstPage":
       return call("priorityPage", { id: p.id, page: p.page });
+    case "zotero":
+      return zoteroUI.open();
     case "finder":
       return finder();
     case "seek":

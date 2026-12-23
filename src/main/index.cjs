@@ -10,6 +10,10 @@ const ai = require("./ai/ai.cjs"),
   papers = require("./services/papers.cjs");
 const { resolveDataPaths } = require("./storage/paths.cjs");
 const { createIpcRegistry } = require("./ipc/registry.cjs");
+const { createConnectorLinks } = require("./storage/connector-links.cjs");
+const { createConnectorRegistry } = require("./connectors/registry.cjs");
+const { createZoteroConnector } = require("./connectors/zotero/index.cjs");
+const { importPdfWithResult } = require("./services/import.cjs");
 
 const appRoot = path.resolve(__dirname, "../..");
 const defaultUserDataDir = app.getPath("userData");
@@ -124,6 +128,30 @@ async function open() {
   });
 
   const registry = createIpcRegistry();
+  const linkStore = createConnectorLinks(db);
+  const connectors = createConnectorRegistry();
+  const zotero = createZoteroConnector({
+    getDir: () => prefs.zoteroDir,
+    setDir: (dir) => {
+      prefs.zoteroDir = dir;
+      save();
+    },
+    linkStore,
+    docs,
+    cat: library.cat,
+    importPdf: (opts) =>
+      importPdfWithResult({
+        ...opts,
+        pdfDir,
+        docs,
+        readPaper: papers.read,
+        folders: library.folders,
+        schedule: tasks.schedule,
+        save,
+        pump: tasks.pump,
+      }),
+  });
+  connectors.register(zotero);
   registerDeskHandlers(registry, {
     docs,
     library,
@@ -141,6 +169,8 @@ async function open() {
     prefs,
     auth,
     refreshAuth: () => ai.status(cwd),
+    connectors,
+    zotero,
   });
   const isAllowedSender = (sender) => !!win && sender === win.webContents;
   registry.attach(ipcMain, "desk", { isAllowedSender });

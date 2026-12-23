@@ -207,6 +207,26 @@ function sessionHandlers({
     },
   };
 }
+function connectorHandlers({ connectors, zotero, dialog, win, prefs, save }) {
+  return {
+    "connectors.list": async () => connectors.list(),
+    "zotero.status": async () => zotero.status(),
+    "zotero.chooseDir": async () => {
+      const sel = await dialog.showOpenDialog(win, {
+        properties: ["openDirectory"],
+      });
+      if (sel.canceled || !sel.filePaths.length) {
+        return { canceled: true, status: zotero.status() };
+      }
+      prefs.zoteroDir = sel.filePaths[0];
+      save();
+      return { canceled: false, status: zotero.status() };
+    },
+    "zotero.preview": async () => zotero.preview(),
+    "zotero.import": async (a) => zotero.importSelected(a),
+  };
+}
+
 function registerDeskHandlers(registry, context) {
   registry.registerMany(libraryHandlers(context));
   registry.registerMany(readingHandlers(context));
@@ -214,5 +234,6 @@ function registerDeskHandlers(registry, context) {
   registry.registerMany(modelHandlers(context));
   registry.registerMany(taskHandlers(context));
   registry.registerMany(sessionHandlers(context));
+  registry.registerMany(connectorHandlers(context));
 }
 module.exports = { registerDeskHandlers };

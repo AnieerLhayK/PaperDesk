@@ -1,6 +1,6 @@
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
-for (const suite of ["unit", "library-ui", "chat-save"]) {
+for (const suite of ["unit", "zotero", "library-ui", "chat-save"]) {
   console.log("Running", suite);
   const result = spawnSync(
     process.execPath,

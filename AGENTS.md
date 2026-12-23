@@ -69,6 +69,12 @@ Keep text extraction in `src/main/services/papers.cjs`.
 **AI & Providers** — `src/main/ai/ai.cjs` and `src/main/ai/providers.cjs`
 Read before changing Codex CLI invocation, model discovery or API key storage.
 
+**Connectors & Zotero** — `src/main/connectors/registry.cjs`, `src/main/connectors/zotero/`, `src/main/storage/connector-links.cjs`
+Read before adding external source connectors or changing Zotero ingestion.
+Keep Zotero access strictly read-only via short SQLite transactions; never write to Zotero files or copy live WAL/SHM sidecars sequentially.
+Keep PDF content SHA-256 as PaperDesk's immutable document ID and store external identity/metadata in `connector_links`.
+Never overwrite existing local notes, highlights, or manual categories on re-import.
+
 **Renderer & Scripts** — `src/renderer/` and `scripts/安装桌面快捷方式.ps1`
 Keep renderer assets under `src/renderer/` (node_modules resolved via `../../node_modules/`).
 Keep user docs under `docs/使用说明.md` and top-level root free of loose `.cjs` files.
