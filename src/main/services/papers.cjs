@@ -4,7 +4,7 @@ const fs = require("fs"),
 const {
   getProfile,
   classifyPaper,
-} = require("./main/classification/profiles.cjs");
+} = require("../classification/profiles.cjs");
 function layout(items) {
   let lines = [],
     row = null;
@@ -33,7 +33,7 @@ async function read(file, dir, options = {}) {
   const data = await fs.promises.readFile(file),
     id = crypto.createHash("sha256").update(data).digest("hex");
   const resources =
-    path.join(__dirname, "node_modules", "pdfjs-dist") + path.sep;
+    path.dirname(require.resolve("pdfjs-dist/package.json")) + path.sep;
   const doc = await pdf.getDocument({
     data: new Uint8Array(data),
     isEvalSupported: false,

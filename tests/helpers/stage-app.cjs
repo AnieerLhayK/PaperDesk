@@ -7,24 +7,21 @@ function stageTestApp(projectRoot, prefix) {
   process.once("exit", () =>
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }),
   );
-  for (const file of fs
-    .readdirSync(projectRoot)
-    .filter((name) => name.endsWith(".cjs"))
-    .concat("package.json", "main", "ui")) {
+  for (const file of ["package.json", "src"]) {
     fs.cpSync(path.join(projectRoot, file), path.join(dir, file), {
       recursive: true,
     });
   }
-  const providerFile = path.join(dir, "providers.cjs");
+  const providerFile = path.join(dir, "src", "main", "ai", "providers.cjs");
   const providers = fs.readFileSync(providerFile, "utf8");
   const isolated = providers.replace(
     'path.join(os.homedir(), ".codex")',
-    'path.join(__dirname, ".codex")',
+    'path.join(__dirname, "../../../.codex")',
   );
   if (isolated === providers) throw Error("Cannot isolate Codex profile");
   fs.writeFileSync(providerFile, isolated);
   fs.appendFileSync(
-    path.join(dir, "ai.cjs"),
+    path.join(dir, "src", "main", "ai", "ai.cjs"),
     '\nmodule.exports.status = () => "";\n',
   );
   fs.symlinkSync(

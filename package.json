@@ -2,7 +2,7 @@
   "name": "paperdesk",
   "productName": "PaperDesk",
   "version": "1.0.0",
-  "main": "main.cjs",
+  "main": "src/main/index.cjs",
   "private": true,
   "scripts": {
     "test": "node tests/run-all.cjs",

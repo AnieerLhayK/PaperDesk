@@ -1,0 +1,233 @@
+const { randomUUID } = require("node:crypto");
+function createLibrary({ docs, prefs, db, save, syncReading }) {
+  const markText = (text) => text.normalize("NFKC").replace(/\s+/g, "");
+  function sameMark(a, b) {
+    if (a.page !== b.page || markText(a.text) !== markText(b.text))
+      return false;
+    if (!a.source || !b.source) return true;
+    if (a.source !== b.source) return false;
+    if (a.source === "translation")
+      return a.start == null || b.start == null || a.start === b.start;
+    return (
+      a.rects.length === b.rects.length &&
+      a.rects.every((rect, i) =>
+        rect.every((value, k) => Math.abs(value - b.rects[i][k]) < 0.002),
+      )
+    );
+  }
+  function cleanMarks(marks = []) {
+    const unique = [];
+    for (const mark of marks) {
+      if (
+        typeof mark.text !== "string" ||
+        !mark.text.trim() ||
+        !Number.isInteger(mark.page)
+      )
+        continue;
+      const index = unique.findIndex((existing) => sameMark(existing, mark));
+      if (index < 0) unique.push({ ...mark, id: mark.id || randomUUID() });
+      else if (mark.source && !unique[index].source)
+        unique[index] = { ...mark, id: unique[index].id };
+    }
+    return unique;
+  }
+  function changeMark(p, a) {
+    if (!p || p.trash) throw Error("未找到论文");
+    let marks = p.marks || [];
+    if (a.remove) marks = marks.filter((mark) => mark.id !== a.remove);
+    else {
+      const { page, text, source, rects, start, end } = a.mark;
+      if (
+        !Number.isInteger(page) ||
+        page < 1 ||
+        page > p.total ||
+        typeof text !== "string" ||
+        !text.trim() ||
+        text.length > 7000 ||
+        !["original", "translation"].includes(source)
+      )
+        throw Error("没有有效的选中文字");
+      if (
+        source === "original" &&
+        (!Array.isArray(rects) ||
+          !rects.length ||
+          rects.length > 600 ||
+          rects.some(
+            (r) =>
+              !Array.isArray(r) ||
+              r.length !== 4 ||
+              r.some((v) => !Number.isFinite(v) || v < 0 || v > 1) ||
+              r[2] <= 0 ||
+              r[3] <= 0,
+          ))
+      )
+        throw Error("未能定位原文选区");
+      marks = cleanMarks([
+        ...marks,
+        {
+          page,
+          text,
+          source,
+          ...(source === "original" ? { rects } : { start, end }),
+        },
+      ]);
+    }
+    db.set(p.id, { ...p, marks });
+    p.marks = marks;
+    syncReading(p, "标注");
+    return marks;
+  }
+  function annotate(a) {
+    const p = docs[a.id];
+    if (!p) throw Error("未找到论文");
+    const revision = { ...p };
+    if ("expected" in a && (p.notes || "") !== a.expected)
+      throw Error("笔记已更新，请重新打开后再编辑");
+    if (typeof a.notes === "string") revision.notes = a.notes;
+    db.set(p.id, revision);
+    Object.assign(p, revision);
+    return syncReading(p, "标注");
+  }
+  function folders(name) {
+    let parts = name.split("/");
+    while (parts.length) {
+      let k = parts.join("/");
+      if (!prefs.cats.includes(k)) prefs.cats.push(k);
+      parts.pop();
+    }
+  }
+  function cat(v) {
+    return (
+      String(v || "")
+        .split(/[\\/]/)
+        .map((a) => a.trim().slice(0, 55))
+        .filter(Boolean)
+        .slice(0, 7)
+        .join("/") || "待分类"
+    );
+  }
+  function list(q = "") {
+    return Object.values(docs)
+      .filter(
+        (p) =>
+          !q ||
+          [
+            p.title,
+            p.chinese,
+            p.category,
+            p.tags.join(" "),
+            p.author,
+            p.year,
+            p.venue,
+            p.doi,
+            p.summary,
+            p.notes,
+            ...p.pages,
+            ...Object.values(p.translations),
+          ].some((s) => s?.toLowerCase().includes(q.toLowerCase())),
+      )
+      .map(
+        ({
+          pages,
+          translations,
+          chat,
+          marks,
+          outline,
+          notes,
+          summary,
+          excerpt,
+          ...p
+        }) => ({
+          ...p,
+          hasNotes: !!notes?.trim(),
+          done: !!summary,
+          translated: Object.keys(translations).length,
+          scan: !pages.some((t) => t.trim()),
+        }),
+      );
+  }
+  function edit(a, tasks) {
+    const p = docs[a.id];
+    if (a.category) {
+      p.category = cat(a.category);
+      folders(p.category);
+      p.manual = true;
+    }
+    if (a.title) {
+      p.title = a.title.trim() || p.title;
+      p.manual = true;
+      p.author = a.author;
+      p.year = a.year;
+      p.doi = a.doi;
+      p.venue = a.venue;
+      p.tags = a.tags;
+      p.lang = a.lang;
+    }
+    for (const k of ["star", "notes", "trash"]) if (k in a) p[k] = a[k];
+    if (a.page) p.page = Math.min(Math.max(1, a.page), p.total);
+    if (a.visit) {
+      p.visited = Date.now();
+      if (p.status === 0) p.status = 1;
+    }
+    if ([0, 1, 2].includes(a.status)) p.status = a.status;
+    tasks.paperEdited(p, !!a.title);
+    save(p);
+    if (a.title || "notes" in a) syncReading(p);
+    tasks.pump();
+  }
+  function folder(a) {
+    const old = a.old,
+      next = cat(a.name);
+    if (!old) folders(next);
+    else {
+      const maps = (x) => x === old || x.startsWith(old + "/"),
+        to = (x) => (a.name ? next + x.slice(old.length) : "待分类");
+      prefs.cats = prefs.cats
+        .filter((x) => !maps(x))
+        .concat(prefs.cats.filter(maps).map(to));
+      for (const item of Object.values(docs))
+        if (maps(item.category)) {
+          item.category = to(item.category);
+          item.manual = true;
+          db.set(item.id, item);
+        }
+      for (const k of [...prefs.cats]) folders(k);
+      prefs.cats = [...new Set(prefs.cats.concat("待分类"))];
+    }
+    save();
+  }
+  function bib() {
+    return Object.values(docs)
+      .filter((x) => !x.trash)
+      .map(
+        (x) =>
+          "@misc{paper" +
+          x.id.slice(0, 10) +
+          ",\n" +
+          ["title", "author", "year", "doi", "venue"]
+            .filter((k) => x[k])
+            .map(
+              (k) =>
+                "  " +
+                (k === "venue" ? "howpublished" : k) +
+                " = {" +
+                String(x[k]).replace(/[{}]/g, "") +
+                "}",
+            )
+            .join(",\n") +
+          "\n}",
+      )
+      .join("\n\n");
+  }
+  for (const paper of Object.values(docs)) {
+    const marks = cleanMarks(paper.marks);
+    if (JSON.stringify(marks) !== JSON.stringify(paper.marks)) {
+      paper.marks = marks;
+      db.set(paper.id, paper);
+    }
+    syncReading(paper);
+  }
+
+  return { list, edit, folder, bib, changeMark, annotate, cat, folders };
+}
+module.exports = { createLibrary };

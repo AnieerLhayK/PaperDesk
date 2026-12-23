@@ -1,6 +1,6 @@
 param([string]$DataDir = '')
 $ErrorActionPreference = 'Stop'
-$base = $PSScriptRoot
+$base = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $base 'node_modules\electron\dist\electron.exe'
 $desktop = [Environment]::GetFolderPath('DesktopDirectory')
 $dest = Join-Path $desktop 'PaperDesk.lnk'

@@ -6,10 +6,10 @@ const {
   resolveDataPaths,
   detectLegacyRoot,
   migrateLegacyData,
-} = require("../main/storage/paths.cjs");
-const { classifyPaper } = require("../main/classification/profiles.cjs");
-const { createIpcRegistry } = require("../main/ipc/registry.cjs");
-const { importPdfFile } = require("../main/services/import.cjs");
+} = require("../src/main/storage/paths.cjs");
+const { classifyPaper } = require("../src/main/classification/profiles.cjs");
+const { createIpcRegistry } = require("../src/main/ipc/registry.cjs");
+const { importPdfFile } = require("../src/main/services/import.cjs");
 test("data directory precedence and default boundary", () => {
   const appRoot = path.join(__dirname, "app"),
     defaultUserDataDir = path.join(__dirname, "user");
@@ -170,13 +170,20 @@ test("migration rolls back new files on a backup collision and permits retry", (
   assert.equal(migrateLegacyData(src, dst).status, "migrated");
 });
 test("desk handlers retain all original operation names", () => {
-  const main = fs.readFileSync(path.join(__dirname, "../main.cjs"), "utf8");
-  const handlers = main
-    .split("registry.registerMany({")[1]
-    .split("registry.attach(")[0];
-  const names = Array.from(
-    handlers.matchAll(/^  async (\w+)\(/gm),
-    (m) => m[1],
+  const { registerDeskHandlers } = require("../src/main/ipc/handlers.cjs");
+  const names = [];
+  const registry = createIpcRegistry();
+  registerDeskHandlers(
+    {
+      registerMany(map) {
+        for (const [op, fn] of Object.entries(map)) {
+          assert.equal(typeof fn, "function");
+          registry.register(op, fn);
+          names.push(op);
+        }
+      },
+    },
+    {},
   );
   assert.deepEqual(
     names.sort(),
@@ -184,4 +191,182 @@ test("desk handlers retain all original operation names", () => {
       .split(" ")
       .sort(),
   );
+});
+
+test("database rolls back paper and jobs together if preferences cannot be saved", (t) => {
+  const { openDatabase } = require("../src/main/storage/database.cjs");
+  const dir = fs.mkdtempSync(path.join(__dirname, "database-"));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  const db = openDatabase(dir);
+  try {
+    const paper = { id: "one", notes: "original" };
+    db.save(paper, [], { paused: true });
+    assert.throws(
+      () =>
+        db.save({ ...paper, notes: "changed" }, [{ id: "one" }], { bad: 1n }),
+      TypeError,
+    );
+    assert.deepEqual(db.load(), {
+      docs: { one: paper },
+      jobs: [],
+      prefs: { paused: true },
+    });
+  } finally {
+    db.close();
+  }
+});
+
+test("scheduler deduplicates, respects pause, and prioritizes the requested translation page", async () => {
+  const { createTaskService } = require("../src/main/services/tasks.cjs");
+  const p = {
+    id: "one",
+    lang: "英文",
+    pages: ["first", "second"],
+    translations: {},
+  };
+  const prefs = { auto: true, paused: true, consent: true };
+  const service = createTaskService({
+    docs: { one: p },
+    prefs,
+    jobs: [],
+    providers: { resolve: () => ({ provider: "codex" }) },
+    ai: { request: (j) => j.part, ask: async (prompt) => prompt, stop() {} },
+    save() {},
+    syncReading() {},
+  });
+  try {
+    service.schedule(p);
+    service.schedule(p);
+    await service.priorityPage({ id: p.id, page: 2 });
+    assert.deepEqual(
+      service.snapshot().jobs.map((j) => j.type),
+      ["翻译", "摘要"],
+    );
+    assert.deepEqual(p.translations, {});
+    prefs.paused = false;
+    await service.pump();
+    assert.equal(p.translations[2], "second\n");
+    assert.deepEqual(
+      service.snapshot().jobs.map((j) => j.type),
+      ["摘要", "翻译"],
+    );
+    prefs.paused = true;
+    await service.task({ key: service.jobs[0].key, remove: true });
+    assert.deepEqual(
+      service.jobs.map((j) => j.type),
+      ["翻译"],
+    );
+  } finally {
+    service.shutdown();
+  }
+});
+
+test("library renames descendants, protects notes and excludes trash from BibTeX", () => {
+  const { createLibrary } = require("../src/main/services/library.cjs");
+  const p = {
+    id: "abc",
+    title: "Alpha",
+    category: "A/B",
+    notes: "keep",
+    pages: ["text"],
+    translations: {},
+    tags: [],
+    marks: [],
+  };
+  const prefs = { cats: ["A", "A/B", "AA"] };
+  const library = createLibrary({
+    docs: { abc: p },
+    prefs,
+    db: { set() {} },
+    save() {},
+    syncReading() {},
+  });
+  library.folder({ old: "A", name: "New" });
+  assert.equal(p.category, "New/B");
+  assert.ok(prefs.cats.includes("AA"));
+  assert.throws(
+    () => library.annotate({ id: p.id, expected: "old", notes: "overwrite" }),
+    /笔记已更新/,
+  );
+  assert.equal(library.list("keep")[0].hasNotes, true);
+  assert.match(library.bib(), /Alpha/);
+  library.edit({ id: p.id, trash: true }, { paperEdited() {}, pump() {} });
+  assert.equal(library.bib(), "");
+});
+
+test("backup works before the first reading mirror and excludes unrelated library files", async (t) => {
+  const { backupLibrary } = require("../src/main/services/backup.cjs");
+  const { openDatabase } = require("../src/main/storage/database.cjs");
+  const root = fs.mkdtempSync(path.join(__dirname, "backup-"));
+  t.after(() => fs.rmSync(root, { recursive: true }));
+  const paths = resolveDataPaths({
+    argv: ["--data-dir", root],
+    appRoot: __dirname,
+  });
+  fs.mkdirSync(paths.pdfDir, { recursive: true });
+  fs.mkdirSync(paths.backups);
+  fs.writeFileSync(path.join(paths.lib, "private.txt"), "unrelated");
+  const db = openDatabase(paths.lib);
+  try {
+    const dest = await backupLibrary({ ...paths, db });
+    assert.equal(path.dirname(dest), paths.backups);
+    assert.deepEqual(fs.readdirSync(dest).sort(), [
+      "originals",
+      "paperdesk.db",
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+test("desk state reflects refreshed authentication and preferences across handler groups", async () => {
+  const { registerDeskHandlers } = require("../src/main/ipc/handlers.cjs");
+  const registry = createIpcRegistry();
+  const calls = [];
+  const prefs = { paused: false };
+  registerDeskHandlers(registry, {
+    prefs,
+    auth: "before",
+    refreshAuth: () => "after",
+    lib: "library",
+    save: () => calls.push("save"),
+    library: { list: (q) => [q] },
+    tasks: {
+      snapshot: () => ({ jobs: [] }),
+      preempt: () => calls.push("pause"),
+      pump: () => calls.push("pump"),
+    },
+  });
+  assert.equal((await registry.dispatch("state")).auth, "before");
+  assert.equal(await registry.dispatch("auth"), "after");
+  await registry.dispatch("prefs", { paused: true, unexpected: true });
+  assert.deepEqual(await registry.dispatch("state", { q: "paper" }), {
+    list: ["paper"],
+    prefs: { paused: true },
+    auth: "after",
+    lib: "library",
+    jobs: [],
+  });
+  assert.deepEqual(calls, ["save", "pause", "save", "pump"]);
+});
+
+test("Option A package entrypoints and directory boundaries stay aligned", () => {
+  const root = path.resolve(__dirname, "..");
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(root, "package.json"), "utf8"),
+  );
+  assert.equal(pkg.main, "src/main/index.cjs");
+  for (const rel of [
+    "src/main/index.cjs",
+    "src/preload/index.cjs",
+    "src/renderer/index.html",
+    "docs/使用说明.md",
+    "scripts/安装桌面快捷方式.ps1",
+  ]) {
+    assert.ok(fs.existsSync(path.join(root, rel)), "Missing " + rel);
+  }
+  const rootCjs = fs
+    .readdirSync(root)
+    .filter((name) => name.endsWith(".cjs"));
+  assert.deepEqual(rootCjs, []);
 });

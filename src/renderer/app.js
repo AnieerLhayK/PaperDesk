@@ -1,6 +1,6 @@
-import * as pdfjs from "../node_modules/pdfjs-dist/build/pdf.mjs";
+import * as pdfjs from "../../node_modules/pdfjs-dist/build/pdf.mjs";
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-  "../node_modules/pdfjs-dist/build/pdf.worker.mjs",
+  "../../node_modules/pdfjs-dist/build/pdf.worker.mjs",
   import.meta.url,
 ).href;
 const $ = (id) => document.getElementById(id),
@@ -975,7 +975,7 @@ async function open(id) {
   $("paper").textContent = "正在打开原文…";
   try {
     const bytes = await call("pdf", { id }),
-      r = new URL("../node_modules/pdfjs-dist/", import.meta.url).href;
+      r = new URL("../../node_modules/pdfjs-dist/", import.meta.url).href;
     const doc = await pdfjs.getDocument({
       data: new Uint8Array(bytes),
       isEvalSupported: false,

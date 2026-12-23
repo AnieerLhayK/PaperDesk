@@ -7,7 +7,7 @@ const root = path.resolve(__dirname, "..");
 const { stageTestApp, testLaunchOptions } = require("./helpers/stage-app.cjs");
 const { dir, dataDir: data, libDir: lib } = stageTestApp(root, "chat-test-");
 fs.appendFileSync(
-  path.join(dir, "ai.cjs"),
+  path.join(dir, "src", "main", "ai", "ai.cjs"),
   [
     "module.exports.status=()=> 'ChatGPT 已登录';",
     "module.exports.ask=async(prompt,cwd,img,route,signal)=>{if(prompt.includes('候选：'))return JSON.stringify({answer:'找到一篇',matches:[{id:1,reason:'two antennas'}]});if(prompt.includes('整理同一篇'))return '## 合并后的笔记\\n\\n旧笔记与新观点，公式 $x^2$';if(prompt.includes('依据论文用中文回答'))return route.model+' '+route.effort;if(prompt.includes('严格 JSON'))return JSON.stringify({summary:'模拟精读摘要'});if(prompt.includes('第2页')&&!require('fs').existsSync('" +
@@ -300,11 +300,11 @@ function mockServer() {
     app = null;
     console.log("abrupt exit after first page and last edit");
     fs.writeFileSync(
-      path.join(dir, "main.cjs"),
+      path.join(dir, "src", "main", "index.cjs"),
       "(" +
         mockServer.toString() +
         ")();\n" +
-        fs.readFileSync(path.join(dir, "main.cjs"), "utf8"),
+        fs.readFileSync(path.join(dir, "src", "main", "index.cjs"), "utf8"),
     );
 
     const { DatabaseSync } = require("node:sqlite");

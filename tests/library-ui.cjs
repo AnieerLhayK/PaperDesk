@@ -5,7 +5,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { _electron } = require("playwright-core");
 const project = path.resolve(__dirname, "..");
 const { stageTestApp, testLaunchOptions } = require("./helpers/stage-app.cjs");
-const { migrateLegacyData } = require("../main/storage/paths.cjs");
+const { migrateLegacyData } = require("../src/main/storage/paths.cjs");
 const { dir, dataDir, libDir } = stageTestApp(project, "library-ui-");
 const dbDir = path.join(dir, "Library");
 fs.mkdirSync(dbDir, { recursive: true });

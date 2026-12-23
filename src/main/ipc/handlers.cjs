@@ -1,0 +1,221 @@
+const fs = require("node:fs"),
+  path = require("node:path");
+const { importPdfFile } = require("../services/import.cjs");
+const { backupLibrary } = require("../services/backup.cjs");
+const reading = require("../services/reading.cjs");
+function paths(entries) {
+  let out = [];
+  for (const f of entries) {
+    const s = fs.lstatSync(f);
+    if (s.isSymbolicLink()) continue;
+    if (s.isDirectory())
+      out.push(...paths(fs.readdirSync(f).map((k) => path.join(f, k))));
+    else if (/\.pdf$/i.test(f) && s.isFile()) out.push(f);
+  }
+  return out;
+}
+
+function libraryHandlers({
+  docs,
+  library,
+  tasks,
+  dialog,
+  win,
+  lib,
+  shell,
+  db,
+  pdfDir,
+  backups,
+}) {
+  return {
+    async info(a) {
+      const p = docs[a.id];
+      return p;
+    },
+    async edit(a) {
+      return library.edit(a, tasks);
+    },
+    async folder(a) {
+      return library.folder(a);
+    },
+    async reveal() {
+      return shell.openPath(lib);
+    },
+    async backup() {
+      return backupLibrary({ db, lib, pdfDir, backups });
+    },
+    async bib() {
+      const file = await dialog.showSaveDialog(win, {
+        defaultPath: path.join(lib, "papers.bib"),
+      });
+      if (!file.canceled) fs.writeFileSync(file.filePath, library.bib());
+    },
+  };
+}
+
+function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading }) {
+  return {
+    async pdf(a) {
+      const p = docs[a.id];
+      if (p) return fs.promises.readFile(path.join(pdfDir, p.id + ".pdf"));
+    },
+    async highlight(a) {
+      const p = docs[a.id];
+      return library.changeMark(p, a);
+    },
+    async annotations(a) {
+      return library.annotate(a);
+    },
+    async readingFiles(a) {
+      const p = docs[a.id];
+      const folder = reading.directory(lib, p);
+      fs.mkdirSync(folder, { recursive: true });
+      if (!syncReading(p)) throw Error("无法写入阅读资料");
+      const err = await shell.openPath(folder);
+      if (err) throw Error(err);
+      return;
+    },
+  };
+}
+
+function importHandlers({
+  docs,
+  library,
+  tasks,
+  save,
+  pdfDir,
+  dialog,
+  win,
+  readPaper,
+}) {
+  const permitted = new Set();
+  return {
+    async choose(a) {
+      const sel = await dialog.showOpenDialog(win, {
+        properties: [
+          a.folder ? "openDirectory" : "openFile",
+          "multiSelections",
+        ],
+        filters: [{ name: "PDF 论文", extensions: ["pdf"] }],
+      });
+      const files = paths(sel.filePaths);
+      files.forEach((f) => permitted.add(f));
+      return files;
+    },
+    async drop(a) {
+      const files = paths(a.files);
+      files.forEach((f) => permitted.add(f));
+      return files;
+    },
+    async import(a) {
+      if (!permitted.has(a.file)) throw Error("请重新选择文件");
+      return importPdfFile({
+        file: a.file,
+        pdfDir,
+        docs,
+        readPaper,
+        folders: library.folders,
+        schedule: tasks.schedule,
+        save,
+        pump: tasks.pump,
+        read: a.read,
+        local: a.local,
+      });
+    },
+  };
+}
+
+function modelHandlers({ providers, prefs, tasks, save }) {
+  return {
+    async models() {
+      return { ...providers.catalog(), selection: prefs.chatSelection };
+    },
+    async discoverModels(a) {
+      return providers.discover(a);
+    },
+    async configureApi(a) {
+      if (tasks.usesProvider(a.provider))
+        throw Error("请先等待该服务完成当前提问或取消任务");
+      const catalog = await providers.configure(a);
+      const route = tasks.currentRoute();
+      if (route) tasks.reportModelChange(null, route);
+      else save();
+      return catalog;
+    },
+    async pickModel(a) {
+      const { provider, model, effort } = a;
+      const previous = tasks.currentRoute();
+      const route = providers.resolve({ provider, model, effort });
+      prefs.chatSelection = { provider, model, effort };
+      tasks.reportModelChange(previous, route);
+      return prefs.chatSelection;
+    },
+  };
+}
+
+function taskHandlers({ tasks }) {
+  return {
+    async priorityPage(a) {
+      return tasks.priorityPage(a);
+    },
+    async stopFind() {
+      return tasks.stopFind();
+    },
+    async findPaper(a) {
+      return tasks.findPaper(a);
+    },
+    async start(a) {
+      return tasks.start(a);
+    },
+    async task(a) {
+      return tasks.task(a);
+    },
+  };
+}
+
+function sessionHandlers({
+  library,
+  prefs,
+  auth,
+  lib,
+  tasks,
+  save,
+  refreshAuth,
+}) {
+  function snapshot(q) {
+    return {
+      list: library.list(q),
+      prefs,
+      auth,
+      lib,
+      ...tasks.snapshot(),
+    };
+  }
+  return {
+    async state(a) {
+      return snapshot(a.q);
+    },
+    async prefs(a) {
+      for (const k of ["theme", "auto", "paused", "consent"])
+        if (k in a) prefs[k] = a[k];
+      if (a.paused) tasks.preempt();
+
+      save();
+      tasks.pump();
+    },
+    async auth() {
+      auth = refreshAuth();
+      save();
+      return auth;
+    },
+  };
+}
+function registerDeskHandlers(registry, context) {
+  registry.registerMany(libraryHandlers(context));
+  registry.registerMany(readingHandlers(context));
+  registry.registerMany(importHandlers(context));
+  registry.registerMany(modelHandlers(context));
+  registry.registerMany(taskHandlers(context));
+  registry.registerMany(sessionHandlers(context));
+}
+module.exports = { registerDeskHandlers };
