@@ -121,6 +121,7 @@ function noteCanClose() {
 }
 function close() {
   if (!noteCanClose()) return false;
+  if (modal === "zotero") zoteroUI.invalidate();
   if (modal === "finder") call("stopFind");
   $("modal").close();
   if (modal === "api") $("modal").replaceChildren();
@@ -132,6 +133,7 @@ $("modal").oncancel = (event) => {
     event.preventDefault();
     return;
   }
+  if (modal === "zotero") zoteroUI.invalidate();
   if (modal === "finder") call("stopFind");
   if (modal === "api") $("modal").replaceChildren();
   modal = "";
@@ -1781,8 +1783,11 @@ async function action(k, v) {
       sidebar();
       icons();
       break;
-    case "refreshModels":
-      return modelUI.refresh(null, true);
+    case "refreshModels": {
+      const auth = await modelUI.refresh(null, true);
+      state.auth = auth;
+      return;
+    }
     case "api":
       await modelUI.refresh();
       return modelUI.config();

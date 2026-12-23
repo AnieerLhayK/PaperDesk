@@ -75,7 +75,7 @@ export function modelControls({ $, call, esc, show, close, flash, btn }) {
             " · " +
             (labels[catalog.desktop.effort] || catalog.desktop.effort)
           : "全局模型 · ChatGPT 套餐" +
-            (catalog.desktop.isCached ? "" : " · 本地预设")
+            (catalog.desktop.isCached ? "" : " · 未验证预设")
         : title(item.provider) +
           " · " +
           new URL(catalog.apis[item.provider].base).hostname +
@@ -84,19 +84,35 @@ export function modelControls({ $, call, esc, show, close, flash, btn }) {
     $("modelHint").title = note;
     $("modelHint").classList.toggle("warn", item.provider !== "codex");
   }
-  async function refresh(initial, notify = false) {
+  let manualRefresh;
+  function refresh(initial, notify = false) {
+    if (manualRefresh) return manualRefresh;
+    if (!notify) return reloadModels(initial, false);
+    manualRefresh = reloadModels(initial, true).finally(() => {
+      manualRefresh = null;
+    });
+    return manualRefresh;
+  }
+  async function reloadModels(initial, notify) {
     const n = ++refreshIndex;
-    const data = await call("models");
+    const data = await call("models", { refresh: !!notify });
     if (n !== refreshIndex) return;
+    const previous = catalog?.desktop;
     catalog = data;
     selection = initial || data.selection || data.defaults;
     picker();
-    if (notify)
-      flash(
-        data.desktop.isCached
-          ? "已同步 " + data.desktop.models.length + " 个 Codex 模型"
-          : "未读取到 Codex 缓存，暂用本地预设",
-      );
+    if (notify) {
+      const d = data.desktop;
+      const message = !d.isCached
+        ? "未找到 Codex 模型缓存，暂用未验证预设"
+        : d.cacheState === "stale"
+          ? "模型缓存已超过 24 小时，建议先在 Codex 中刷新"
+          : previous?.isCached && previous.fingerprint === d.fingerprint
+            ? "已重检登录状态，本地模型缓存未变化"
+            : "已同步 " + d.models.length + " 个模型";
+      flash([data.auth, message].filter(Boolean).join(" · "));
+      return data.auth;
+    }
   }
   function current() {
     if (!$("chatModel").value) throw Error("请先选择可用的问答模型");

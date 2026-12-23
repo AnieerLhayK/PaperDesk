@@ -122,10 +122,15 @@ function importHandlers({
   };
 }
 
-function modelHandlers({ providers, prefs, tasks, save }) {
+function modelHandlers({ providers, prefs, tasks, save }, session) {
   return {
-    async models() {
-      return { ...providers.catalog(), selection: prefs.chatSelection };
+    async models(a = {}) {
+      if (a.refresh) session.refresh();
+      return {
+        ...providers.catalog(),
+        selection: prefs.chatSelection,
+        auth: session.auth,
+      };
     },
     async discoverModels(a) {
       return providers.discover(a);
@@ -170,20 +175,12 @@ function taskHandlers({ tasks }) {
   };
 }
 
-function sessionHandlers({
-  library,
-  prefs,
-  auth,
-  lib,
-  tasks,
-  save,
-  refreshAuth,
-}) {
+function sessionHandlers({ library, prefs, lib, tasks, save }, session) {
   function snapshot(q) {
     return {
       list: library.list(q),
       prefs,
-      auth,
+      auth: session.auth,
       lib,
       ...tasks.snapshot(),
     };
@@ -201,9 +198,9 @@ function sessionHandlers({
       tasks.pump();
     },
     async auth() {
-      auth = refreshAuth();
+      session.refresh();
       save();
-      return auth;
+      return session.auth;
     },
   };
 }
@@ -228,12 +225,18 @@ function connectorHandlers({ connectors, zotero, dialog, win, prefs, save }) {
 }
 
 function registerDeskHandlers(registry, context) {
+  const session = {
+    auth: context.auth,
+    refresh() {
+      this.auth = context.refreshAuth();
+    },
+  };
   registry.registerMany(libraryHandlers(context));
   registry.registerMany(readingHandlers(context));
   registry.registerMany(importHandlers(context));
-  registry.registerMany(modelHandlers(context));
+  registry.registerMany(modelHandlers(context, session));
   registry.registerMany(taskHandlers(context));
-  registry.registerMany(sessionHandlers(context));
+  registry.registerMany(sessionHandlers(context, session));
   registry.registerMany(connectorHandlers(context));
 }
 module.exports = { registerDeskHandlers };

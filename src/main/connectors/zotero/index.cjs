@@ -170,6 +170,7 @@ function createZoteroConnector({
       if (!norm.available || !norm.filePath) {
         failed++;
         results.push({
+          selectionId: selId,
           attachmentKey: key,
           title: norm.title,
           status: "failed",
@@ -240,6 +241,7 @@ function createZoteroConnector({
       } catch (err) {
         failed++;
         results.push({
+          selectionId: selId,
           attachmentKey: key,
           title: norm.title,
           status: "failed",

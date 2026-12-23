@@ -178,8 +178,69 @@ function mockServer() {
       "GPT-6.2-Sol",
     );
     await w.selectOption("#chatModel", { label: "跟随 Codex 默认" });
-    await click("refreshModels");
-    await w.waitForTimeout(250);
+    const concurrent = await w.evaluate(async () => {
+      const { modelControls } = await import("./models.js");
+      const controls = {
+        chatModel: document.createElement("select"),
+        chatLevel: document.createElement("select"),
+        modelHint: document.createElement("span"),
+      };
+      const response = Promise.withResolvers(),
+        calls = [],
+        messages = [];
+      const ui = modelControls({
+        $: (id) => controls[id],
+        call: (op, a) => {
+          calls.push([op, a]);
+          return response.promise;
+        },
+        esc: String,
+        flash: (text) => messages.push(text),
+      });
+      const manual = ui.refresh(null, true),
+        automatic = ui.refresh();
+      response.resolve({
+        auth: "refreshed",
+        desktop: { models: [], isCached: false },
+        apis: {},
+        defaults: { provider: "codex", model: "auto" },
+      });
+      await Promise.all([manual, automatic]);
+      return { calls, messages };
+    });
+    assert.deepEqual(concurrent, {
+      calls: [["models", { refresh: true }]],
+      messages: ["refreshed · 未找到 Codex 模型缓存，暂用未验证预设"],
+    });
+    const cacheFile = path.join(testConfig, "models_cache.json");
+    async function refreshModels(message) {
+      await click("refreshModels");
+      await w.waitForFunction(
+        (text) =>
+          document.getElementById("toast").textContent ===
+          "ChatGPT 已登录 · " + text,
+        message,
+      );
+    }
+    await refreshModels("未找到 Codex 模型缓存，暂用未验证预设");
+    const models = [
+      {
+        slug: "gpt-6.2-sol",
+        display_name: "GPT-6.2-Sol",
+        visibility: "list",
+        supported_reasoning_levels: [{ effort: "medium" }],
+      },
+      { slug: "fixture", visibility: "list" },
+    ];
+    fs.writeFileSync(cacheFile, JSON.stringify({ models }));
+    await refreshModels("已同步 2 个模型");
+    await refreshModels("已重检登录状态，本地模型缓存未变化");
+    fs.writeFileSync(
+      cacheFile,
+      JSON.stringify({ models, fetched_at: "2000-01-01T00:00:00Z" }),
+    );
+    await refreshModels("模型缓存已超过 24 小时，建议先在 Codex 中刷新");
+    fs.unlinkSync(cacheFile);
     console.log("follow:", await w.innerText("#modelHint"));
     await w.selectOption("#chatModel", { label: "GPT-6.2-Sol" });
     await click("api");

@@ -1,19 +1,24 @@
 const fs = require("node:fs"),
   path = require("node:path"),
-  os = require("node:os");
-const { randomUUID } = require("node:crypto");
+  { resolveCodexHome } = require("./runtime.cjs");
+const { randomUUID, createHash } = require("node:crypto");
 const { parse } = require("smol-toml");
 const defaults = { provider: "codex", model: "gpt-6.2-sol", effort: "medium" };
 const dsBase = "https://api.deepseek.com";
 const modelId = (s) =>
   typeof s === "string" && /^[a-z0-9][a-z0-9_.:/@+-]{0,149}$/i.test(s);
-function desktop(home = path.join(os.homedir(), ".codex")) {
+function desktop(home = resolveCodexHome().home) {
   let models = [],
     conf = {};
+  let cacheState = "missing",
+    updatedAt = null;
+  const file = path.join(home, "models_cache.json");
   try {
-    const cache = JSON.parse(
-      fs.readFileSync(path.join(home, "models_cache.json"), "utf8"),
-    );
+    const stat = fs.statSync(file);
+    updatedAt = stat.mtime.toISOString();
+    const cache = JSON.parse(fs.readFileSync(file, "utf8"));
+    const fetched = Date.parse(cache.fetched_at);
+    if (Number.isFinite(fetched)) updatedAt = new Date(fetched).toISOString();
     models = cache.models
       .filter((m) => m.visibility === "list" && modelId(m.slug))
       .map((m) => ({
@@ -24,7 +29,14 @@ function desktop(home = path.join(os.homedir(), ".codex")) {
           .filter((x) => /^[a-z]+$/.test(x)),
         vision: m.input_modalities?.includes("image") ?? true,
       }));
-  } catch {}
+    cacheState = !models.length
+      ? "empty"
+      : Date.now() - Date.parse(updatedAt) > 86400000
+        ? "stale"
+        : "fresh";
+  } catch (e) {
+    cacheState = e.code === "ENOENT" ? "missing" : "invalid";
+  }
   try {
     conf = parse(fs.readFileSync(path.join(home, "config.toml"), "utf8"));
     if (conf.profile) conf = { ...conf, ...conf.profiles?.[conf.profile] };
@@ -37,11 +49,24 @@ function desktop(home = path.join(os.homedir(), ".codex")) {
       levels: ["low", "medium", "high"],
       vision: true,
     });
+  const model = modelId(conf.model) ? conf.model : null,
+    effort = conf.model_reasoning_effort || "medium";
+  const entries = models
+    .map((m) => [m.id, [...m.levels].sort()])
+    .sort(([a], [b]) => a.localeCompare(b));
+  const fingerprint = createHash("sha256")
+    .update(JSON.stringify([entries, model, effort]))
+    .digest("hex")
+    .slice(0, 16);
   return {
     models,
     isCached,
-    model: modelId(conf.model) ? conf.model : null,
-    effort: conf.model_reasoning_effort || "medium",
+    model,
+    effort,
+    home,
+    cacheState,
+    updatedAt,
+    fingerprint,
   };
 }
 function endpoint(provider, url) {

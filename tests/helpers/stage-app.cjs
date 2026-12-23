@@ -12,14 +12,6 @@ function stageTestApp(projectRoot, prefix) {
       recursive: true,
     });
   }
-  const providerFile = path.join(dir, "src", "main", "ai", "providers.cjs");
-  const providers = fs.readFileSync(providerFile, "utf8");
-  const isolated = providers.replace(
-    'path.join(os.homedir(), ".codex")',
-    'path.join(__dirname, "../../../.codex")',
-  );
-  if (isolated === providers) throw Error("Cannot isolate Codex profile");
-  fs.writeFileSync(providerFile, isolated);
   fs.appendFileSync(
     path.join(dir, "src", "main", "ai", "ai.cjs"),
     '\nmodule.exports.status = () => "";\n',
@@ -35,10 +27,22 @@ function stageTestApp(projectRoot, prefix) {
 function testLaunchOptions(dir) {
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.toUpperCase() === "PAPERDESK_DATA_DIR") delete env[key];
+    if (
+      [
+        "PAPERDESK_DATA_DIR",
+        "PAPERDESK_CODEX_HOME",
+        "PAPERDESK_CODEX_BIN",
+      ].includes(key.toUpperCase())
+    )
+      delete env[key];
   }
   return {
-    env: { ...env, PAPERDESK_DATA_DIR: "" },
+    env: {
+      ...env,
+      PAPERDESK_DATA_DIR: "",
+      PAPERDESK_CODEX_HOME: path.join(dir, ".codex"),
+      PAPERDESK_CODEX_BIN: path.join(dir, "no-cli.exe"),
+    },
     args: [dir, "--paperdesk-test"],
     cwd: dir,
   };

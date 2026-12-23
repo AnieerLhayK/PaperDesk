@@ -488,3 +488,248 @@ test("registered desk methods preserve return values, arguments and permission e
     /请重新选择文件/,
   );
 });
+
+const {
+  resolveCodexHome,
+  resolveCodexBin,
+  buildCodexEnv,
+} = require("../src/main/ai/runtime.cjs");
+const { desktop } = require("../src/main/ai/providers.cjs");
+function codexFixture(t) {
+  const root = fs.mkdtempSync(path.join(__dirname, "codex-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+test("Codex home and child environment have consistent precedence without leaking credentials", () => {
+  const home = () => __dirname;
+  const env = {
+    PAPERDESK_CODEX_HOME: " local ",
+    CODEX_HOME: " shared ",
+    Codex_Token: "x",
+    OPENAI_API_KEY: "x",
+    OpenAi_Org: "x",
+    electron_run_as_node: "1",
+    Node_Options: "--inspect",
+    Path: "keep",
+    Temp: "old",
+  };
+  assert.deepEqual(resolveCodexHome(env, home), {
+    home: "local",
+    source: "paperdesk_env",
+  });
+  assert.deepEqual(
+    resolveCodexHome({ ...env, PAPERDESK_CODEX_HOME: " " }, home),
+    { home: "shared", source: "codex_home" },
+  );
+  assert.deepEqual(resolveCodexHome({}, home), {
+    home: path.join(__dirname, ".codex"),
+    source: "default",
+  });
+  assert.deepEqual(buildCodexEnv("scratch", env, home), {
+    PAPERDESK_CODEX_HOME: " local ",
+    CODEX_HOME: "local",
+    Path: "keep",
+    TEMP: "scratch",
+    TMP: "scratch",
+  });
+  assert.equal(env.OPENAI_API_KEY, "x");
+});
+test("Codex native resolution checks overrides, PATH, npm layouts, architecture and legacy fallback", (t) => {
+  const root = codexFixture(t);
+  const put = (rel) => {
+    const f = path.join(root, rel);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, "fixture");
+    return fs.realpathSync(f);
+  };
+  const resolve = (env = {}, arch = "x64") => resolveCodexBin({ env, arch });
+  assert.equal(
+    resolve({ PATH: ["", "relative", "."].join(path.delimiter) }).state,
+    "cli_missing",
+  );
+  const direct = put("native/codex.exe"),
+    custom = put("explicit/custom.exe");
+  const env = { PATH: path.dirname(direct) };
+  assert.equal(resolve(env).bin, direct);
+  assert.equal(resolve({ ...env, PAPERDESK_CODEX_BIN: custom }).bin, custom);
+  for (const bad of [
+    "relative.exe",
+    root,
+    path.join(root, "missing.exe"),
+    put("shim/codex.cmd"),
+  ]) {
+    assert.equal(
+      resolve({ ...env, PAPERDESK_CODEX_BIN: bad }).state,
+      "cli_unusable",
+    );
+  }
+  if (process.platform === "win32") {
+    const driveRelative = direct.slice(2);
+    assert.equal(
+      resolve({ ...env, PAPERDESK_CODEX_BIN: driveRelative }).state,
+      "cli_unusable",
+    );
+    assert.equal(
+      resolve({ PATH: path.dirname(driveRelative) }).state,
+      "cli_missing",
+    );
+  }
+  assert.equal(resolve({ Path: '"' + env.PATH + '"' }).bin, direct);
+  assert.equal(
+    resolveCodexBin({
+      env,
+      realpathSync: () => {
+        throw Error("broken");
+      },
+    }).state,
+    "cli_unusable",
+  );
+  const npm = { PATH: path.join(root, "shim") };
+  assert.equal(resolve(npm).state, "cli_missing");
+  const vendor =
+    "@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe";
+  const nested = put("shim/node_modules/@openai/codex/node_modules/" + vendor);
+  const hoisted = put("shim/node_modules/" + vendor);
+  assert.equal(resolve(npm).bin, nested);
+  fs.unlinkSync(nested);
+  assert.equal(resolve(npm).bin, hoisted);
+  const arm = put(
+    "shim/node_modules/@openai/codex-win32-arm64/vendor/aarch64-pc-windows-msvc/bin/codex.exe",
+  );
+  assert.equal(resolve(npm, "arm64").bin, arm);
+  const legacy = put("npm/node_modules/@openai/codex/node_modules/" + vendor);
+  assert.equal(resolve({ APPDATA: root }).bin, legacy);
+  assert.equal(resolve({ ...env, APPDATA: root }).bin, direct);
+});
+test("login probes distinguish authentication, logout, timeout and execution failures without invoking a shell", async (t) => {
+  const cp = require("node:child_process"),
+    ai = require("../src/main/ai/ai.cjs");
+  const root = codexFixture(t),
+    bin = path.join(root, "codex.exe");
+  fs.writeFileSync(bin, "fixture");
+  const saved = process.env.PAPERDESK_CODEX_BIN;
+  t.after(() => {
+    if (saved === undefined) delete process.env.PAPERDESK_CODEX_BIN;
+    else process.env.PAPERDESK_CODEX_BIN = saved;
+  });
+  process.env.PAPERDESK_CODEX_BIN = bin;
+  t.mock.method(cp, "execFileSync", () => "0");
+  let response;
+  t.mock.method(cp, "spawnSync", (file, args, opts) => {
+    assert.equal(file, fs.realpathSync(bin));
+    assert.deepEqual(args, ["login", "status"]);
+    assert.equal(opts.shell, false);
+    assert.equal(opts.env.TEMP, root);
+    assert.ok(!opts.env.OPENAI_API_KEY);
+    return response;
+  });
+  const spawn = t.mock.method(cp, "spawn", () => {
+    throw Error("mock exec");
+  });
+  for (const [probe, expected] of [
+    [{ error: { code: "ENOENT" } }, "cli_missing"],
+    [{ error: { code: "ETIMEDOUT" } }, "timeout"],
+    [{ error: { code: "EACCES" } }, "probe_error"],
+    [{ status: 0, stderr: "Logged in using API key" }, "logged_out"],
+    [{ status: 0, stdout: "Not logged in using ChatGPT" }, "logged_out"],
+    [
+      {
+        status: 0,
+        stdout: "Logged in using ChatGPT",
+        stderr: "Logged in using an API key",
+      },
+      "logged_out",
+    ],
+    [{ status: 1, stderr: "Logged in using ChatGPT" }, "probe_error"],
+    [{ status: 0, stdout: "Logged in using ChatGPTFake" }, "probe_error"],
+    [{ status: 1, stdout: "unknown" }, "probe_error"],
+    [
+      { status: 0, stderr: "Logged in using \x1b[32mChatGPT\x1b[0m" },
+      "chatgpt_authenticated",
+    ],
+  ]) {
+    response = probe;
+    const result = ai.checkStatus(root);
+    assert.equal(result.state, expected);
+    assert.equal(ai.status(root), result.message);
+    assert.ok(Number.isFinite(Date.parse(result.checkedAt)));
+    if (probe.error) assert.equal(result.errorCode, probe.error.code);
+    if (expected !== "chatgpt_authenticated")
+      await assert.rejects(ai.ask("test", root), /ChatGPT/);
+  }
+  assert.equal(spawn.mock.callCount(), 0);
+  await assert.rejects(ai.ask("test", root), /mock exec/);
+  const [file, args, options] = spawn.mock.calls[0].arguments;
+  assert.equal(file, fs.realpathSync(bin));
+  assert.equal(args[0], "exec");
+  assert.equal(options.shell, false);
+  assert.equal(options.env.CODEX_HOME, resolveCodexHome().home);
+});
+test("desktop cache reports provenance, age and stable model/config fingerprint", (t) => {
+  const home = codexFixture(t),
+    file = path.join(home, "models_cache.json");
+  const read = () => desktop(home);
+  assert.equal(read().home, home);
+  assert.equal(read().updatedAt, null);
+  assert.equal(read().cacheState, "missing");
+  assert.equal(read().isCached, false);
+  assert.equal(read().models[0].id, "gpt-6.2-sol");
+  fs.writeFileSync(file, "{");
+  assert.equal(read().cacheState, "invalid");
+  const write = (models, fetched_at) =>
+    fs.writeFileSync(file, JSON.stringify({ models, fetched_at }));
+  write([]);
+  assert.equal(read().cacheState, "empty");
+  const a = {
+      slug: "a",
+      visibility: "list",
+      supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }],
+    },
+    b = { slug: "b", visibility: "list" };
+  write([a, b]);
+  const fresh = read();
+  assert.equal(fresh.cacheState, "fresh");
+  assert.equal(fresh.updatedAt, fs.statSync(file).mtime.toISOString());
+  assert.equal(fresh.isCached, true);
+  const old = new Date(Date.now() - 25 * 3600000).toISOString();
+  a.supported_reasoning_levels.reverse();
+  write([b, a], old);
+  assert.equal(read().updatedAt, old);
+  assert.equal(read().cacheState, "stale");
+  assert.equal(read().fingerprint, fresh.fingerprint);
+  a.supported_reasoning_levels.pop();
+  write([a, b]);
+  const changed = read().fingerprint;
+  assert.notEqual(changed, fresh.fingerprint);
+  fs.writeFileSync(
+    path.join(home, "config.toml"),
+    'model = "a"\nmodel_reasoning_effort = "high"',
+  );
+  assert.notEqual(read().fingerprint, changed);
+});
+test("explicit model refresh rechecks login once and updates shared session state", async () => {
+  const { registerDeskHandlers } = require("../src/main/ipc/handlers.cjs");
+  const registry = createIpcRegistry();
+  let reads = 0,
+    probes = 0;
+  registerDeskHandlers(registry, {
+    providers: { catalog: () => ({ desktop: { fingerprint: ++reads } }) },
+    prefs: { chatSelection: "selection" },
+    auth: "before",
+    refreshAuth: () => {
+      probes++;
+      return "after";
+    },
+    library: { list: () => [] },
+    tasks: { snapshot: () => ({}) },
+  });
+  assert.equal((await registry.dispatch("models")).auth, "before");
+  assert.equal(probes, 0);
+  assert.deepEqual(await registry.dispatch("models", { refresh: true }), {
+    desktop: { fingerprint: 2 },
+    selection: "selection",
+    auth: "after",
+  });
+  assert.equal((await registry.dispatch("state")).auth, "after");
+  assert.equal(probes, 1);
+});
