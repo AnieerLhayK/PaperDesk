@@ -55,6 +55,7 @@ for (const name of [
   "main.cjs",
   "papers.cjs",
   "ai.cjs",
+  "codex-bin.cjs",
   "figures.cjs",
   "figure_layout.py",
   "providers.cjs",

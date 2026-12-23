@@ -1,10 +1,7 @@
 const path = require("path"),
   fs = require("fs"),
   { spawn, execFileSync } = require("child_process");
-const bin = path.join(
-  process.env.APPDATA,
-  "npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe",
-);
+const { resolveCodexBin } = require("./codex-bin.cjs");
 const opts = { windowsHide: true, encoding: "utf8", timeout: 10000 };
 function profile(id = "main") {
   if (id === "main") return path.join(require("os").homedir(), ".codex");
@@ -22,7 +19,7 @@ function login(cwd, id) {
       'cli_auth_credentials_store = "keyring"',
     );
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, ["login"], {
+    const child = spawn(resolveCodexBin(), ["login"], {
       ...config(cwd, id),
       timeout: 180000,
       stdio: "ignore",
@@ -59,17 +56,17 @@ function config(cwd, id) {
     }
   } catch {}
   env.CODEX_HOME = profile(id);
-  return { ...opts, cwd, env };
+  return { ...opts, cwd, env, shell: false };
 }
 function status(cwd, id) {
   try {
-    const r = spawnSyncCheck(config(cwd, id));
+    const r = spawnSyncCheck(resolveCodexBin(), config(cwd, id));
     return r ? "ChatGPT 已登录" : "请使用 ChatGPT 登录 Codex";
   } catch {
     return "未找到可用的 Codex CLI";
   }
 }
-function spawnSyncCheck(o) {
+function spawnSyncCheck(bin, o) {
   const r = require("child_process").spawnSync(bin, ["login", "status"], o);
   return r.status === 0 && /logged in using chatgpt/i.test(r.stdout + r.stderr);
 }
@@ -78,6 +75,7 @@ const system =
 let active;
 function ask(prompt, cwd, img, route, signal) {
   return new Promise((resolve, reject) => {
+    const bin = resolveCodexBin();
     const o = config(cwd, route?.account);
     let store = "file";
     try {
@@ -86,7 +84,7 @@ function ask(prompt, cwd, img, route, signal) {
           fs.readFileSync(path.join(o.env.CODEX_HOME, "config.toml"), "utf8"),
         ).cli_auth_credentials_store || store;
     } catch {}
-    if (!spawnSyncCheck(o))
+    if (!spawnSyncCheck(bin, o))
       return reject(Error("请先通过 ChatGPT 登录 Codex，已阻止其他计费方式"));
     const args = [
       "exec",

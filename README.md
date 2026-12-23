@@ -25,6 +25,7 @@ npm start
 ## AI 接入
 
 - Codex 模式使用你自己安装的 Codex CLI。若选择 ChatGPT 套餐，请先通过 CLI 登录自己的账号。
+- Windows 下按 PATH 顺序查找原生 codex.exe 和 npm 安装的 x64 或 ARM64 版本，最后检查默认的 %APPDATA%\npm 安装目录。可通过环境变量 `PAPERDESK_CODEX_BIN` 指定 codex.exe 的绝对路径。设置后若路径无效，请修正或移除该变量，不会自动改用其他安装。
 - DeepSeek 或其他兼容 API 可在应用的「配置 API」中接入。第三方服务的用量由对应服务商计费。
 - 笔记、原始 PDF 与历史记录保存在本地。启用云端处理时，所选服务会收到任务需要的相关内容。导入时可选「仅本地保存」。
 - 本仓库只提供源码。论文库、登录状态、密钥和个人配置应保存在本机。
@@ -34,6 +35,7 @@ npm start
 ## 测试
 
 ```powershell
+node --test tests/codex-bin.cjs
 node tests/library-ui.cjs
 node tests/chat-save.cjs
 node tests/chat-save.cjs --attachments

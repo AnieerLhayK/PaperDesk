@@ -16,6 +16,7 @@ for (const file of [
   "preload.cjs",
   "papers.cjs",
   "ai.cjs",
+  "codex-bin.cjs",
   "figures.cjs",
   "figure_layout.py",
   "finder.cjs",
