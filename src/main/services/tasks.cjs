@@ -211,7 +211,7 @@ function createTaskService({
             "doi",
           ])
             if (data[key]) p[key] = String(data[key]);
-          if (Array.isArray(data.tags))
+          if (!p.tagsManual && Array.isArray(data.tags))
             p.tags = data.tags.map(String).slice(0, 8);
         }
       } else if (j.type === "翻译") {

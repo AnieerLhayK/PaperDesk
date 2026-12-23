@@ -187,7 +187,7 @@ test("desk handlers retain all original operation names", () => {
   );
   assert.deepEqual(
     names.sort(),
-    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf choose drop import edit folder prefs auth start task reveal backup bib connectors.list zotero.status zotero.chooseDir zotero.preview zotero.import"
+    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf choose drop import paperTags edit folder prefs auth start task reveal backup bib connectors.list zotero.status zotero.chooseDir zotero.preview zotero.import"
       .split(" ")
       .sort(),
   );
@@ -281,6 +281,13 @@ test("library renames descendants, protects notes and excludes trash from BibTeX
     save() {},
     syncReading() {},
   });
+  assert.throws(() => library.paperTags({ id: p.id, tags: [1] }), /标签格式/);
+  assert.deepEqual(
+    library.paperTags({ id: p.id, tags: [" AI ", "ＡＩ", "ai", ""] }),
+    ["AI"],
+  );
+  assert.deepEqual(library.paperTags({ id: p.id, tags: [] }), []);
+  assert.equal(p.tagsManual, true);
   library.folder({ old: "A", name: "New" });
   assert.equal(p.category, "New/B");
   assert.ok(prefs.cats.includes("AA"));

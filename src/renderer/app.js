@@ -58,6 +58,7 @@ const statuses = ["未读", "在读", "已读"],
 let state,
   view = 0,
   category = "",
+  tagFilter = "",
   q = "",
   sort = "added",
   modal = "",
@@ -416,12 +417,71 @@ function welcome() {
     "</div>"
   );
 }
+const tagKey = (tag) => tag.normalize("NFKC").toLowerCase();
+function tagsCell(paper) {
+  const tags = paper.tags || [];
+  return (
+    '<div class="paperTags" data-do="' +
+    (paper.trash ? "restore" : "editTags") +
+    '" data-v="' +
+    esc(paper.id) +
+    '">' +
+    tags
+      .map((tag) =>
+        btn("tagFilter", tag, "", "paperTag", tag, "筛选标签 " + tag),
+      )
+      .join("") +
+    (!paper.trash
+      ? btn(
+          "editTags",
+          tags.length ? "" : "添加",
+          tags.length ? "pencil" : "plus",
+          "tagEdit",
+          paper.id,
+          "编辑标签",
+        )
+      : "") +
+    "</div>"
+  );
+}
+function splitTags(text) {
+  return text.split(/[,，]/);
+}
+function editTags(paper) {
+  show(
+    "tags",
+    "编辑标签",
+    "<p>" +
+      esc(paper.title) +
+      "</p>" +
+      '<form id="tagForm"><label>自定义标签<input class="line" id="tagInput" placeholder="例如 组会，待复现，综述"></label>' +
+      "<small>多个标签用逗号分隔。删除输入框里的标签后保存即可移除。</small>" +
+      '<div class="row actions"><button type="button" data-do="close">取消</button><button class="primary" type="submit">保存标签</button></div></form>',
+  );
+  $("tagInput").value = (paper.tags || []).join(", ");
+  $("tagInput").focus();
+  $("tagForm").onsubmit = async (event) => {
+    event.preventDefault();
+    try {
+      await call("paperTags", {
+        id: paper.id,
+        tags: splitTags($("tagInput").value),
+      });
+      close();
+      await load();
+    } catch (error) {
+      flash(error.message);
+    }
+  };
+}
 function shelf() {
   if (view === 7) return notesShelf();
   const list = state.list
     .filter(
       (d) =>
         visible(d) &&
+        (!tagFilter ||
+          (d.tags || []).some((tag) => tagKey(tag) === tagKey(tagFilter))) &&
         (!category ||
           d.category === category ||
           d.category.startsWith(category + "/")),
@@ -437,6 +497,8 @@ function shelf() {
     "</h1><small>" +
     list.length +
     ' 篇</small><div class="space"></div>';
+  if (tagFilter)
+    body += btn("clearTag", tagFilter, "x", "paperTag", "", "清除标签筛选");
   if (list.length)
     body +=
       '<select id="sort">' +
@@ -463,7 +525,7 @@ function shelf() {
     .filter((d) => d.status === 1)
     .sort((a, b) => b.visited - a.visited)
     .slice(0, 2);
-  if (!view && !category && !q && resume.length)
+  if (!view && !category && !q && !tagFilter && resume.length)
     body +=
       '<div><h3>继续阅读</h3><div class="grid">' +
       resume
@@ -487,16 +549,16 @@ function shelf() {
       "</div><h3>论文列表</h3></div>";
   if (!list.length)
     body +=
-      !q && !view && !category
+      !q && !view && !category && !tagFilter
         ? welcome()
         : '<div class="empty">' +
           icon("files") +
           "<p>" +
-          (q ? "没有找到匹配的论文" : "这里还没有论文") +
+          (q || tagFilter ? "没有找到匹配的论文" : "这里还没有论文") +
           "</p></div>";
   else
     body +=
-      '<div class="table"><div class="item top"><div>论文标题</div><div>研究方向</div><div>年份</div><div>阅读状态</div></div>' +
+      '<div class="table"><div class="item top"><div>论文标题</div><div>研究方向</div><div>标签</div><div>年份</div><div>阅读状态</div></div>' +
       list
         .map((d) => {
           let jobs = state.jobs.filter((j) => j.id === d.id);
@@ -532,7 +594,9 @@ function shelf() {
             esc(d.category) +
             '">' +
             esc(d.category.split("/").pop()) +
-            '</div><span class="muted">' +
+            "</div>" +
+            tagsCell(d) +
+            '<span class="muted">' +
             esc(d.year || "—") +
             "</span>" +
             btn(
@@ -893,7 +957,7 @@ async function importAll() {
       }
     }
     view = 0;
-    category = q = $("query").value = "";
+    tagFilter = category = q = $("query").value = "";
     await load();
     flash("已导入 " + count + " 篇论文");
     if (issues.length)
@@ -1770,8 +1834,18 @@ async function action(k, v) {
       return open(v);
     case "close":
       return close();
+    case "editTags":
+      return editTags(d);
+    case "tagFilter":
+    case "clearTag":
+      tagFilter = k === "clearTag" ? "" : v;
+      $("shelf").scrollTop = 0;
+      shelf();
+      icons();
+      return;
     case "view":
     case "filter":
+      tagFilter = "";
       view = k === "view" ? +v : view === 7 ? 7 : 0;
       category = k === "filter" ? v : "";
       sort = view === 5 ? "visited" : "added";

@@ -1,4 +1,17 @@
 const { randomUUID } = require("node:crypto");
+function normalizeTags(tags) {
+  if (!Array.isArray(tags) || tags.some((tag) => typeof tag !== "string"))
+    throw Error("标签格式无效");
+  const seen = new Set();
+  return tags
+    .map((tag) => tag.trim())
+    .filter((tag) => {
+      const key = tag.normalize("NFKC").toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
 function createLibrary({ docs, prefs, db, save, syncReading }) {
   const markText = (text) => text.normalize("NFKC").replace(/\s+/g, "");
   function sameMark(a, b) {
@@ -146,7 +159,17 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
         }),
       );
   }
+  function paperTags({ id, tags }) {
+    const p = docs[id];
+    if (!Object.hasOwn(docs, id) || !p || p.trash) throw Error("未找到论文");
+    const next = normalizeTags(tags);
+    save({ ...p, tags: next, tagsManual: true });
+    p.tags = next;
+    p.tagsManual = true;
+    return next;
+  }
   function edit(a, tasks) {
+    const tags = a.title && Array.isArray(a.tags) ? normalizeTags(a.tags) : null;
     const p = docs[a.id];
     if (a.category) {
       p.category = cat(a.category);
@@ -160,7 +183,10 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
       p.year = a.year;
       p.doi = a.doi;
       p.venue = a.venue;
-      p.tags = a.tags;
+      if (tags && JSON.stringify(tags) !== JSON.stringify(p.tags)) {
+        p.tags = tags;
+        p.tagsManual = true;
+      }
       p.lang = a.lang;
     }
     for (const k of ["star", "notes", "trash"]) if (k in a) p[k] = a[k];
@@ -235,6 +261,6 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     syncReading(paper);
   }
 
-  return { list, edit, folder, bib, changeMark, annotate, cat, folders };
+  return { list, paperTags, edit, folder, bib, changeMark, annotate, cat, folders };
 }
 module.exports = { createLibrary };

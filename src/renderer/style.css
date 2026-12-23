@@ -446,8 +446,8 @@ kbd {
   display: grid;
   align-items: center;
   grid-template-columns:
-    minmax(210px, 1fr) minmax(100px, 18%)
-    64px 94px 40px 40px;
+    minmax(160px, 1fr) minmax(76px, 15%) minmax(108px, 20%)
+    60px 85px 35px 35px;
   padding: 19px 16px 19px 22px;
   gap: 8px;
   border-top: 1px solid var(--line);
@@ -474,6 +474,32 @@ kbd {
 }
 .item button {
   padding: 7px;
+}
+.paperTags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+button.paperTag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--soft);
+  padding: 3px 7px;
+}
+button.tagEdit {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 4px;
+}
+button.tagEdit svg {
+  width: 13px;
+  height: 13px;
 }
 .pill {
   font-size: 12px;
@@ -857,7 +883,10 @@ textarea:focus-visible {
     gap: 1px;
   }
   .item {
-    grid-template-columns: minmax(210px, 1fr) 100px 45px 75px 35px 35px;
+    grid-template-columns: minmax(145px, 1fr) minmax(68px, 14%) minmax(
+        92px,
+        18%
+      ) 42px 65px 30px 30px;
   }
   .features {
     gap: 10px;

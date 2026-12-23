@@ -160,8 +160,48 @@ assert.deepEqual(fs.readFileSync(path.join(libDir, "paperdesk.db")), original);
     await w.waitForSelector('[data-cat="深度学习/图模型"]');
     await edit.click();
     assert.equal(await select.inputValue(), "深度学习/图模型");
+    await w.click('dialog [data-do="close"]');
+    const paper = w.locator(".item[data-id]").nth(1);
+    const id = await paper.getAttribute("data-id");
+    const row = w.locator('.item[data-id="' + id + '"]');
+    await row.locator('[data-do="editTags"]').first().click();
+    await w.fill("#tagInput", "组会，待复现,组会");
+    await w.locator("#tagInput").press("Enter");
+    await row.getByRole("button", { name: "待复现", exact: true }).waitFor();
+    assert.deepEqual(
+      await w.evaluate(
+        async (id) => (await desk.call("info", { id })).tags,
+        id,
+      ),
+      ["组会", "待复现"],
+    );
+    await row.getByRole("button", { name: "待复现", exact: true }).click();
+    await w.waitForFunction(
+      () => document.querySelectorAll(".item[data-id]").length === 1,
+    );
+    await w.click('[data-do="clearTag"]');
+    assert.equal(await w.locator(".item[data-id]").count(), 5);
+    await w.fill("#query", "组会");
+    await w.waitForFunction(
+      () => document.querySelectorAll(".item[data-id]").length === 1,
+    );
+    await row.locator('button[data-do="editTags"]').click();
+    assert.equal(await w.inputValue("#tagInput"), "组会, 待复现");
+    await w.fill("#tagInput", "组会");
+    await w.locator("#tagInput").press("Enter");
+    await row
+      .getByRole("button", { name: "待复现", exact: true })
+      .waitFor({ state: "detached" });
+    const saved = new DatabaseSync(path.join(libDir, "paperdesk.db"), {
+      readOnly: true,
+    });
+    assert.deepEqual(
+      JSON.parse(saved.prepare("select v from kv where k=?").get(id).v).tags,
+      ["组会"],
+    );
+    saved.close();
     console.log(
-      "PASS: dropdown order, collapsed subfolders, save, reopen and scroll",
+      "PASS: tag editing, filtering, persistence, dropdown order, collapsed subfolders, save, reopen and scroll",
     );
   } finally {
     if (app) await app.close();

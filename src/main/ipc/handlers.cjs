@@ -29,6 +29,9 @@ function libraryHandlers({
       const p = docs[a.id];
       return p;
     },
+    async paperTags(a) {
+      return library.paperTags(a);
+    },
     async edit(a) {
       return library.edit(a, tasks);
     },
