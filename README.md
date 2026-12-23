@@ -6,6 +6,8 @@ PaperDesk 是一个 Windows 桌面论文阅读工作台。它支持导入 PDF、
 
 在论文问答框用 Ctrl+V 粘贴图片，也可与框选截图一起发送。支持图片的 Codex 模型每次最多接收 8 张 PNG，合计约 24 MB。外部 API 仅支持文字。
 
+译文和双栏视图可从本地 PDF 提取带有 Fig. 或 Figure 编号的插图。点击放大，右键可复制或提问，也可选中包含图片的译文进行图文提问。此功能可选，需要 Python 3 和 PyMuPDF（可用 `python -m pip install pymupdf` 安装，需在 `python -I` 下可用）。图注匹配不到时插图显示在页末。旋转页和部分复杂排版可能无法识别，可在原文框选截图。
+
 ## 本地运行
 
 需要 64 位 Windows 和 Node.js 24。

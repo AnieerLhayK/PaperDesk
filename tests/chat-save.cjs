@@ -140,7 +140,21 @@ function mockServer() {
           "This is a local demonstration of two wireless antennas. Page " + n,
           { x: 40, y: 670, size: 14 },
         );
+    pdf.getPage(0).drawRectangle({ x: 40, y: 500, width: 200, height: 100 });
+    pdf.getPage(0).drawText("Fig. 1. Test chart", { x: 40, y: 472, size: 12 });
     fs.writeFileSync(f, await pdf.save());
+    const layout = await require("../src/main/services/figures.cjs").extract(f);
+    if (layout) {
+      assert.equal(layout[1][0].label, 1);
+      assert.ok(layout[1][0].rect.every((n) => n > 0 && n < 1));
+      console.log("PASS: real PDF figure extraction");
+    } else {
+      console.log("PyMuPDF unavailable, using staged figure coordinates");
+      fs.appendFileSync(
+        path.join(dir, "src", "main", "services", "figures.cjs"),
+        "\nmodule.exports.extract = async () => ({1:[{label:1,rect:[0.06,0.28,0.35,0.14]}]});",
+      );
+    }
     await launch();
     await assert.rejects(
       w.evaluate((file) => desk.call("import", { file }), f),
@@ -442,15 +456,43 @@ function mockServer() {
     await w.waitForSelector(".attachment img");
     await click("removeImage");
     await w.waitForSelector(".attachment", { state: "detached" });
-    await pasteImage();
+    await click("mode", 1);
+    const figure = w.locator("canvas[data-figure]").first();
+    await figure.click();
+    await w.waitForSelector("#largeFigure");
+    await click("figureIn");
+    await w.locator('dialog [data-do="close"]').click();
+    await figure.click({ button: "right" });
+    await click("askFigure");
+    await w.waitForFunction(
+      () => document.querySelector(".attachment img")?.naturalWidth >= 1300,
+    );
+    assert.match(await w.inputValue("#question"), /解释这张图/);
+    await click("removeImage");
+    await w.waitForSelector(".attachment", { state: "detached" });
+    await w.evaluate(() => {
+      const range = document.createRange();
+      range.selectNodeContents(document.querySelector("#translationPage .md"));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    });
+    await w
+      .locator("#paper")
+      .dispatchEvent("mouseup", { clientX: 400, clientY: 230 });
+    await click("quote");
     await w.waitForSelector(".attachment img");
+    await pasteImage();
+    await w.waitForFunction(
+      () => document.querySelectorAll(".attachment").length === 2,
+    );
     await w.fill("#question", "测试路由");
     await click("send");
     await until(async () => {
       let s = await desk.call("state");
       return (await desk.call("info", { id: s.list[0].id })).chat.length === 2;
     });
-    assert.equal((await get()).chat[1].a, "gpt-6.2-sol medium images:1");
+    assert.equal((await get()).chat[1].a, "gpt-6.2-sol medium images:2");
+    assert.match((await get()).chat[1].quote, /模拟译文1[\s\S]*附件 1：图 1/);
     await click("saveAnswer");
     await until(async () => {
       const s = await desk.call("state");

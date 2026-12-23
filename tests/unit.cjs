@@ -187,7 +187,7 @@ test("desk handlers retain all original operation names", () => {
   );
   assert.deepEqual(
     names.sort(),
-    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf choose drop import paperTags edit folder prefs auth start task reveal backup bib connectors.list zotero.status zotero.chooseDir zotero.preview zotero.import"
+    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf figures copyFigure choose drop import paperTags edit folder prefs auth start task reveal backup bib connectors.list zotero.status zotero.chooseDir zotero.preview zotero.import"
       .split(" ")
       .sort(),
   );

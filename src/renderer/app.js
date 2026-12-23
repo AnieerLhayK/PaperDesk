@@ -125,6 +125,7 @@ function noteCanClose() {
 function close() {
   if (!noteCanClose()) return false;
   if (modal === "zotero") zoteroUI.invalidate();
+  if (modal === "figure") openedFigure = undefined;
   if (modal === "finder") call("stopFind");
   $("modal").close();
   if (modal === "api") $("modal").replaceChildren();
@@ -1017,6 +1018,139 @@ function md(text) {
     "</div>"
   );
 }
+let figureRequest,
+  selectedFigures = [],
+  pageFigures = [];
+async function showFigures(doc, page) {
+  const article = $("translationPage")?.querySelector(".md");
+  if (!article || !doc) return;
+  figureRequest ??= call("figures", { id: p.id });
+  const layout = await figureRequest;
+  if (!article.isConnected || pdf !== doc || p?.page !== page) return;
+  if (!layout) {
+    figureRequest = Promise.resolve({});
+    return flash("未能提取插图，可在原文中框选截图提问");
+  }
+  pageFigures = (layout[page] || []).filter(
+    ({ label, rect }) =>
+      Number.isSafeInteger(label) &&
+      Array.isArray(rect) &&
+      rect.length === 4 &&
+      rect.every((v) => Number.isFinite(v) && v >= 0 && v <= 1) &&
+      rect[2] > 0 &&
+      rect[3] > 0,
+  );
+  const paragraphs = [...article.querySelectorAll("p, h1, h2, h3, h4")];
+  for (const { label } of pageFigures) {
+    const pattern = new RegExp(
+      "(?:^|\\n)\\s*(?:图|Fig\\.|Figure)\\s*" + label + "(?=[.。:：．\\s]|$)",
+      "i",
+    );
+    const caption = paragraphs.find((el) => pattern.test(el.textContent));
+    const figure = document.createElement("figure");
+    figure.className = "translationFigure";
+    figure.innerHTML =
+      '<button class="figureThumb" data-do="openFigure" data-v="' +
+      label +
+      '" aria-label="打开图 ' +
+      label +
+      '"><canvas data-figure="' +
+      label +
+      '"></canvas></button>';
+    figure.dataset.caption = "图 " + label + " · 点击查看原图，右键提问";
+    if (caption) caption.before(figure);
+    else article.append(figure);
+  }
+  drawThumbnails(page);
+}
+async function drawFigure(canvas, doc, page, figure, width, scale = 1) {
+  const original = await doc.getPage(page);
+  if (!canvas.isConnected && (canvas.id || canvas.hasAttribute("data-figure")))
+    return;
+  const [x, y, w, h] = figure.rect;
+  const dimensions = original.getViewport({ scale: 1 });
+  const cropWidth = w * dimensions.width,
+    cropHeight = h * dimensions.height;
+  const base = Math.max(1, width) / cropWidth;
+  const resolution = Math.min(
+    base * scale * Math.min(2, devicePixelRatio || 1),
+    Math.sqrt(16000000 / (cropWidth * cropHeight)),
+  );
+  const viewport = original.getViewport({ scale: resolution });
+  canvas.width = Math.ceil(w * viewport.width);
+  canvas.height = Math.ceil(h * viewport.height);
+  canvas.style.width = Math.round(width * scale) + "px";
+  canvas.style.height = "auto";
+  await original.render({
+    canvasContext: canvas.getContext("2d"),
+    viewport,
+    transform: [1, 0, 0, 1, -x * viewport.width, -y * viewport.height],
+  }).promise;
+}
+function drawThumbnails(page) {
+  for (const canvas of $("paper").querySelectorAll("[data-figure]")) {
+    const figure = pageFigures.find(
+      (item) => item.label === +canvas.dataset.figure,
+    );
+    if (!figure) continue;
+    const width = Math.min(920, canvas.closest("figure").clientWidth - 18);
+    drawFigure(canvas, pdf, page, figure, width).catch(() => {
+      if (canvas.isConnected)
+        canvas.replaceWith(
+          Object.assign(document.createElement("span"), {
+            textContent: "打开原图",
+          }),
+        );
+    });
+  }
+}
+let openedFigure;
+function openFigure(label) {
+  const figure = pageFigures.find((item) => item.label === +label);
+  if (!figure || !pdf) return;
+  openedFigure = { doc: pdf, page: p.page, figure, zoom: 1 };
+  show(
+    "figure",
+    "图 " + label,
+    '<div class="row figureControls">' +
+      btn("figureOut", "缩小", "minus", "border") +
+      btn("figureFit", "适合窗口", "maximize", "border") +
+      btn("figureIn", "放大", "plus", "border") +
+      '<small id="figureScale"></small></div><div id="figureScroller"><canvas id="largeFigure"></canvas></div>',
+  );
+  const scroller = $("figureScroller");
+  scroller.addEventListener(
+    "wheel",
+    (event) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      adjustFigure(event.deltaY < 0 ? 1.25 : 0.8);
+    },
+    { passive: false },
+  );
+  adjustFigure(0);
+}
+function adjustFigure(multiplier) {
+  const scroller = $("figureScroller");
+  if (!openedFigure || !scroller) return;
+  const { doc, page, figure } = openedFigure;
+  const fit = Math.min(
+    scroller.clientWidth - 24,
+    ((((scroller.clientHeight - 24) * figure.rect[2]) / figure.rect[3]) * 612) /
+      792,
+  );
+  const zoom = (openedFigure.zoom = multiplier
+    ? Math.max(0.75, Math.min(5, openedFigure.zoom * multiplier))
+    : 1);
+  $("figureScale").textContent = Math.round(zoom * 100) + "%";
+  // Each render gets a fresh canvas so rapid clicks cannot overlap on PDF.js.
+  const canvas = document.createElement("canvas");
+  canvas.id = "largeFigure";
+  $("largeFigure").replaceWith(canvas);
+  drawFigure(canvas, doc, page, figure, fit, zoom).catch(() => {
+    if (canvas.isConnected) flash("暂时无法显示此图");
+  });
+}
 function math(el) {
   renderMathInElement(el, {
     throwOnError: false,
@@ -1035,6 +1169,8 @@ async function open(id) {
   $("library").hidden = true;
   $("reader").hidden = false;
   $("discussion").replaceChildren();
+  figureRequest = openedFigure = undefined;
+  selectedFigures = [];
   mode = 0;
   side = 0;
   zoom = 1;
@@ -1221,6 +1357,10 @@ async function render(reset = true) {
   el.innerHTML = content;
   icons();
   math(el);
+  pageFigures = [];
+  showFigures(pdf, pg).catch(() => {
+    if (n === serial) flash("未能显示插图，请查看原文");
+  });
   paintMarks();
   const sheet = $("sheet");
   if (!sheet) return;
@@ -1481,6 +1621,47 @@ $("question").onpaste = (e) => {
       return { data: canvas.toDataURL(), name: "粘贴截图" };
     }),
   );
+};
+
+function figureSource(canvas) {
+  const label = +canvas.dataset.figure,
+    page = p.page,
+    doc = pdf;
+  const figure = pageFigures.find((f) => f.label === label);
+  const caption =
+    canvas
+      .closest("figure")
+      .nextElementSibling?.textContent.trim()
+      .split("\n")[0]
+      .slice(0, 450) || "";
+  return async () => {
+    const target = document.createElement("canvas");
+    await drawFigure(target, doc, page, figure, 1400);
+    return {
+      data: target.toDataURL(),
+      name: "图 " + label + " · 第 " + page + " 页",
+      caption,
+    };
+  };
+}
+$("paper").oncontextmenu = (e) => {
+  const canvas = e.target
+    .closest(".translationFigure")
+    ?.querySelector("canvas[data-figure]");
+  if (!canvas) return;
+  e.preventDefault();
+  selectedFigures = [figureSource(canvas)];
+  const menu = $("selection");
+  menu.innerHTML =
+    btn("askFigure", "针对此图提问") +
+    btn("addFigure", "添加到提问") +
+    btn("copyFigure", "复制图片") +
+    btn("openFigure", "查看大图", "", "", canvas.dataset.figure);
+  menu.hidden = false;
+  const half = menu.offsetWidth / 2 + 6;
+  menu.style.left =
+    Math.max(half, Math.min(innerWidth - half, e.clientX)) + "px";
+  menu.style.top = Math.max(8, e.clientY - 52) + "px";
 };
 
 function compose() {
@@ -1840,8 +2021,17 @@ $("paper").onmouseup = (e) => {
       };
     }
 
+    selectedFigures = inside(translation)
+      ? Array.from(translation.querySelectorAll("canvas[data-figure]"))
+          .filter((c) => range.intersectsNode(c))
+          .map(figureSource)
+      : [];
     $("selection").innerHTML =
-      btn("quote", "提问", "message-circle") +
+      btn(
+        "quote",
+        selectedFigures.length ? "图文提问" : "提问",
+        "message-circle",
+      ) +
       btn("translate", "翻译", "languages") +
       (selectedMark ? btn("mark", "高亮", "highlighter") : "") +
       btn("note", "笔记", "notebook-pen");
@@ -2053,6 +2243,9 @@ async function action(k, v) {
     case "back":
       if (dirty && !(await lastWrite) && !(await saveNotes())) return;
       serial++;
+      figureRequest = openedFigure = undefined;
+      selectedFigures = attachments = [];
+      draftVersion++;
       p = null;
       pdf?.destroy();
       pdf = null;
@@ -2109,6 +2302,31 @@ async function action(k, v) {
       return send();
     case "send":
       return send();
+    case "askFigure":
+    case "addFigure":
+      $("selection").hidden = true;
+      if (
+        (await addImages(selectedFigures)) &&
+        k === "askFigure" &&
+        !$("question").value
+      )
+        $("question").value = "请解释这张图的含义和主要结论。";
+      return;
+    case "copyFigure": {
+      $("selection").hidden = true;
+      const { data } = await selectedFigures[0]();
+      await call("copyFigure", { data });
+      return flash("图片已复制");
+    }
+    case "openFigure":
+      $("selection").hidden = true;
+      return openFigure(v);
+    case "figureIn":
+      return adjustFigure(1.25);
+    case "figureOut":
+      return adjustFigure(0.8);
+    case "figureFit":
+      return adjustFigure(0);
     case "removeImage":
       attachments.splice(+v, 1);
       return chat();
@@ -2142,6 +2360,12 @@ async function action(k, v) {
         flash("高亮已保存");
       } else if (k === "note") appendNote("第 " + p.page + " 页\n" + text);
       else {
+        if (
+          k === "quote" &&
+          selectedFigures.length &&
+          !(await addImages(selectedFigures))
+        )
+          return;
         quote = text;
         compose();
         if (k === "translate") {

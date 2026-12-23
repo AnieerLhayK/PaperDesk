@@ -55,6 +55,25 @@ function libraryHandlers({
 
 function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading }) {
   return {
+    async figures({ id }) {
+      if (!Object.hasOwn(docs, id) || !/^[a-f0-9]{64}$/.test(id))
+        throw Error("未找到论文");
+      return require("../services/figures.cjs").extract(
+        path.join(pdfDir, id + ".pdf"),
+      );
+    },
+    async copyFigure({ data }) {
+      if (
+        typeof data !== "string" ||
+        data.length > 32000000 ||
+        !data.startsWith("data:image/png;base64,iVBOR")
+      )
+        throw Error("无法复制此图片");
+      const { clipboard, nativeImage } = require("electron");
+      const image = nativeImage.createFromDataURL(data);
+      if (image.isEmpty()) throw Error("无法复制此图片");
+      clipboard.writeImage(image);
+    },
     async pdf(a) {
       const p = docs[a.id];
       if (p) return fs.promises.readFile(path.join(pdfDir, p.id + ".pdf"));
