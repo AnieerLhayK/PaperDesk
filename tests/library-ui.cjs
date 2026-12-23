@@ -5,7 +5,9 @@ const { DatabaseSync } = require("node:sqlite");
 const { _electron } = require("playwright-core");
 const project = path.resolve(__dirname, "..");
 const { stageTestApp, testLaunchOptions } = require("./helpers/stage-app.cjs");
-const { dir, libDir: dbDir } = stageTestApp(project, "library-ui-");
+const { migrateLegacyData } = require("../main/storage/paths.cjs");
+const { dir, dataDir, libDir } = stageTestApp(project, "library-ui-");
+const dbDir = path.join(dir, "Library");
 fs.mkdirSync(dbDir, { recursive: true });
 const db = new DatabaseSync(path.join(dbDir, "paperdesk.db"));
 db.exec("CREATE TABLE kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)");
@@ -50,6 +52,12 @@ for (let i = 0; i < 5; i++) {
   });
 }
 db.close();
+const legacyDb = path.join(dbDir, "paperdesk.db");
+const original = fs.readFileSync(legacyDb);
+const migration = migrateLegacyData(dir, dataDir);
+assert.equal(migration.status, "migrated");
+assert.equal(JSON.parse(fs.readFileSync(migration.marker, "utf8")).from, dir);
+assert.deepEqual(fs.readFileSync(path.join(libDir, "paperdesk.db")), original);
 
 (async () => {
   let app;
@@ -158,6 +166,11 @@ db.close();
   } finally {
     if (app) await app.close();
   }
+  assert.deepEqual(fs.readFileSync(legacyDb), original);
+  assert.throws(() => migrateLegacyData(dir, dataDir), /Ambiguous/);
+  console.log(
+    "PASS: SQLite migration, original preserved and conflict refused",
+  );
 })().catch((e) => {
   console.error(e);
   process.exitCode = 1;

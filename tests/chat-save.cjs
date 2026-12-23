@@ -412,6 +412,24 @@ function mockServer() {
     });
     assert.equal((await get()).chat[2].a, "custom OK");
     const backup = await w.evaluate(() => desk.call("backup"));
+    assert.equal(path.dirname(backup), path.join(data, "Backups"));
+    assert.deepEqual(
+      fs.readFileSync(path.join(backup, "originals", p.id + ".pdf")),
+      fs.readFileSync(f),
+    );
+    const snapshot = new DatabaseSync(path.join(backup, "paperdesk.db"), {
+      readOnly: true,
+    });
+    try {
+      assert.equal(
+        snapshot.prepare("PRAGMA integrity_check").get().integrity_check,
+        "ok",
+      );
+      const row = snapshot.prepare("SELECT v FROM kv WHERE k = ?").get(p.id);
+      assert.equal(JSON.parse(row.v).chat[2].a, "custom OK");
+    } finally {
+      snapshot.close();
+    }
     assert(fs.existsSync(path.join(backup, "reading", p.id, "笔记与高亮.md")));
     assert(
       !fs
