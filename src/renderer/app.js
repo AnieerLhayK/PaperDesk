@@ -2443,6 +2443,8 @@ function appendNote(text) {
   $("notes").focus();
   render(false);
 }
+import {mountPaperMenu} from "./paper-menu.js";
+mountPaperMenu({call,flash,show,close,action,docs:()=>state.list});
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-do]");
   if (t)

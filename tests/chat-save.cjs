@@ -152,7 +152,7 @@ function mockServer() {
       console.log("PyMuPDF unavailable, using staged figure coordinates");
       fs.appendFileSync(
         path.join(dir, "src", "main", "services", "figures.cjs"),
-        "\nmodule.exports.extract = async () => ({1:[{label:1,rect:[0.06,0.28,0.35,0.14]}]});",
+        "\nmodule.exports.cached = async () => ({1:[{label:1,rect:[0.06,0.28,0.35,0.14]}]});",
       );
     }
     await launch();

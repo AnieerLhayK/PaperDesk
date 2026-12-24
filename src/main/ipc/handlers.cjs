@@ -72,7 +72,7 @@ function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading, dialo
     async figures({ id }) {
       if (!Object.hasOwn(docs, id) || !/^[a-f0-9]{64}$/.test(id))
         throw Error("未找到论文");
-      return require("../services/figures.cjs").extract(
+      return require("../services/figures.cjs").cached(id,
         (await resolvePdf(docs[id],pdfDir)).file,
       );
     },
@@ -278,6 +278,7 @@ function registerDeskHandlers(registry, context) {
       this.auth = context.refreshAuth();
     },
   };
+  registry.registerMany({paperFiles:require("../services/file-actions.cjs").fileActions(context)});
   registry.registerMany(libraryHandlers(context));
   registry.registerMany(readingHandlers(context));
   registry.registerMany(importHandlers(context));

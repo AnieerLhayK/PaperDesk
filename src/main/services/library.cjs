@@ -232,8 +232,8 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     for (const revision of revisions)
       Object.assign(docs[revision.id], revision);
   }
-  function bib() {
-    return Object.values(docs)
+  function bib(rows=Object.values(docs)) {
+    return rows
       .filter((x) => !x.trash)
       .map(
         (x) =>

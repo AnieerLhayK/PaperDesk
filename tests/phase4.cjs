@@ -14,7 +14,7 @@ async function fixture(t){
  fs.writeFileSync(file,await pdf.save());
  }
  await pdf("Original");
- const save=p=>db.save([p],[],{cats:[]});
+ const save=p=>db.save([p].flat(),[],{cats:[]});
  const add=(opts={})=>importPdfWithResult({file,pdfDir,docs,readPaper:papers.read,folders(){},save,pump(){},local:true,...opts});
  return {root,lib,pdfDir,db,docs,file,pdf,save,add};
 }
@@ -51,4 +51,34 @@ test("Zotero sync only changes untouched fields and respects nested exclusions",
  const rules={include:["1:A"],exclude:["1:B"]};
  assert.ok(covered({libraryId:"1",collections:[{ancestors:["A","C"]}]},rules));
  assert.ok(!covered({libraryId:"1",collections:[{ancestors:["A","B","D"]}]},rules));
+});
+
+async function menu(t,copy=false){
+ const f=await fixture(t);
+ const {paper}=await f.add({copy});
+ const registry=require("../src/main/ipc/registry.cjs").createIpcRegistry();
+ const library=require("../src/main/services/library.cjs").createLibrary({...f,prefs:{cats:[]},syncReading(){}});
+ const {registerDeskHandlers}=require("../src/main/ipc/handlers.cjs");
+ registerDeskHandlers(registry,{...f,library,tasks:{jobs:[]},dialog:{showMessageBox:async()=>({response:1})},shell:{trashItem:async()=>{throw Error("回收站不可用")}},syncReading(){}});
+ return {...f,paper,run:opts=>registry.dispatch("paperFiles",{ids:[paper.id],...opts})};
+}
+test("right-click refuses external file deletion and failed recycling preserves owned PDF",async t=>{
+ const f=await menu(t);
+ await assert.rejects(f.run({op:"recycle"}),/外部/);
+ assert.ok(fs.existsSync(f.file));
+ const g=await menu(t,true);
+ await assert.rejects(g.run({op:"recycle"}),/回收站不可用/);
+ assert.ok(fs.existsSync(path.join(g.pdfDir,g.paper.id+".pdf")));
+});
+
+test("selected paper exports citations and selective cleanup leaves notes intact",async t=>{
+ const f=await menu(t);
+ Object.assign(f.paper,{author:"Ada Lovelace",title:"An example",year:"2025",venue:"Science",notes:"keep",summary:"erase"});
+ f.save(f.paper);
+ assert.equal(await f.run({op:"format",format:"apa"}),"Lovelace, A. (2025). An example. Science.");
+ assert.match(await f.run({op:"format",format:"ieee"}),/A. Lovelace/);
+ assert.match(await f.run({op:"format",format:"gb"}),/LOVELACE A/);
+ assert.match(await f.run({op:"format",format:"bib"}),/An example/);
+ await f.run({op:"clear",fields:["summary"]});
+ assert.equal(f.paper.notes,"keep");assert.equal(f.paper.summary,"");
 });

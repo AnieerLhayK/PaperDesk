@@ -1308,3 +1308,9 @@ dialog[open]:has(.zoteroModal){width:min(1320px,89vw);height:85vh;display:flex;f
 .zoteroTitleRow strong{min-width:0;flex:1}
 .zoteroTitleRow .zoteroBadge{flex-shrink:0}
 @media(max-width:1100px){dialog[open]:has(.zoteroModal){padding:14px}.zoteroModal{gap:6px}.zoteroModal button{font-size:12px;padding:5px 7px}}
+
+.item.chosen{background:var(--soft);box-shadow:inset 3px 0 var(--accent)}
+#paperMenu{position:fixed;z-index:9999;background:var(--panel);border:1px solid var(--line);box-shadow:0 12px 40px #142c2829;border-radius:12px;padding:6px;min-width:230px;overflow:auto;max-height:85vh}
+#paperMenu button,#paperMenu summary{padding:7px 12px;text-align:left;width:100%;justify-content:start;cursor:pointer;font-size:13px}
+#paperMenu details button{padding-left:26px;color:var(--accent)}
+#paperMenu button:hover,#paperMenu summary:hover{background:var(--soft)}
