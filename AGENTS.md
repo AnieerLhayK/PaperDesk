@@ -38,8 +38,10 @@ Read before changing search results, metadata, folders, notes, highlights or Bib
 Keep note conflict checks and save revisions before refreshing reading mirrors.
 
 **Backup** — `src/main/services/backup.cjs`
-Read before changing backup contents. Keep the database snapshot, originals
-and optional reading mirrors together. Publish the timestamped directory only after all copies succeed.
+Read before changing backup contents. Include only the originals required
+by the selected backup mode. Publish the timestamped directory after verification.
+Use src/main/services/restore.cjs for staged restores. A backup cannot authorize
+external paths. Preserve the previous library until the user removes it.
 
 **Task scheduling** — `src/main/services/tasks.cjs`
 Read before changing queue priority, cancellation, resumption or model switching.
@@ -60,6 +62,11 @@ Keep the webRequest block for both HTTP and HTTPS.
 Read before changing deduplication, scheduling or persistence.
 Check file permission in the IPC handler before calling the service.
 Keep local imports out of the automatic job queue.
+
+Resolve PDFs via src/main/services/sources.cjs. References are the default.
+Verify the content ID before reading, relinking or recycling. Recycle only
+owned originals through the OS. Keep reading mirrors inside the library.
+Persist source and version changes in the same transaction as the paper.
 
 **Classification** — `src/main/classification/profiles.cjs`
 Read before changing initial categories, tag rules or rule order.
@@ -94,6 +101,6 @@ Stop migration if both databases exist or verification fails.
 Retain legacy files and report the conflict without overwriting either copy.
 If unexpected runtime data appears, establish ownership before cleanup.
 Stop before destructive changes to user data or weakening isolation.
-Finish when unit, library UI and chat recovery suites pass and the
+Finish when phase4, unit, Zotero, Zotero UI, library UI and chat recovery suites pass and the
 working tree contains only intended edits and pre-existing user changes.
 Report any failed or blocked checks with the specific cause.

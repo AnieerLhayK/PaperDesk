@@ -35,8 +35,9 @@ function normalizeZoteroRecord(zoteroDir, record, catFn = normalizeCategory) {
     typeof record.rawPath === "string" && record.rawPath.startsWith("storage:")
       ? path.basename(record.rawPath.slice("storage:".length), ".pdf")
       : "";
-  const title =
-    String(f.title || record.attachmentTitle || rawName || record.attachmentKey).trim();
+  const title = String(
+    f.title || record.attachmentTitle || rawName || record.attachmentKey,
+  ).trim();
   const author = (record.creators || [])
     .map(formatCreator)
     .filter(Boolean)
@@ -54,7 +55,11 @@ function normalizeZoteroRecord(zoteroDir, record, catFn = normalizeCategory) {
   const seenCols = new Map();
   for (const col of record.collections || []) {
     if (col?.key && col?.path && !seenCols.has(col.key)) {
-      seenCols.set(col.key, { key: String(col.key), path: String(col.path), ancestors: col.ancestors||[col.key] });
+      seenCols.set(col.key, {
+        key: String(col.key),
+        path: String(col.path),
+        ancestors: col.ancestors || [col.key],
+      });
     }
   }
   const collections = [...seenCols.values()].sort((a, b) =>
@@ -64,15 +69,19 @@ function normalizeZoteroRecord(zoteroDir, record, catFn = normalizeCategory) {
     ? catFn(collections[0].path)
     : "待分类";
 
-  const tags = [...new Set((record.tags || []).map((t) => String(t).trim()).filter(Boolean))].sort(
-    (a, b) => a.localeCompare(b, "zh-CN"),
-  );
+  const tags = [
+    ...new Set(
+      (record.tags || []).map((t) => String(t).trim()).filter(Boolean),
+    ),
+  ].sort((a, b) => a.localeCompare(b, "zh-CN"));
 
   return {
     attachmentKey: String(record.attachmentKey),
     itemKey: record.parentItemKey ? String(record.parentItemKey) : null,
     libraryId: String(record.libraryId ?? "1"),
-    sourceVersion: Number(record.parentVersion ?? record.attachmentVersion ?? 0),
+    sourceVersion: Number(
+      record.parentVersion ?? record.attachmentVersion ?? 0,
+    ),
     title,
     author,
     year,

@@ -76,10 +76,10 @@ assert.deepEqual(fs.readFileSync(path.join(libDir, "paperdesk.db")), original);
     w.on("pageerror", (err) => console.error(err));
     await w.waitForSelector(".item[data-id]");
     const first = w.locator(".item[data-id]").first();
-    await first.click({button:"right"});
-    assert.equal(await w.locator("#paperMenu").count(),1);
+    await first.click({ button: "right" });
+    assert.equal(await w.locator("#paperMenu").count(), 1);
     await w.keyboard.press("Escape");
-    await w.waitForSelector("#paperMenu",{state:"detached"});
+    await w.waitForSelector("#paperMenu", { state: "detached" });
     const metrics = () =>
       w.evaluate(() => {
         const el = document.querySelector("#shelf");

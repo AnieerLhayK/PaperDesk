@@ -172,7 +172,8 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     return next;
   }
   function edit(a, tasks) {
-    const tags = a.title && Array.isArray(a.tags) ? normalizeTags(a.tags) : null;
+    const tags =
+      a.title && Array.isArray(a.tags) ? normalizeTags(a.tags) : null;
     const p = docs[a.id];
     if (a.category) {
       p.category = cat(a.category);
@@ -232,7 +233,7 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     for (const revision of revisions)
       Object.assign(docs[revision.id], revision);
   }
-  function bib(rows=Object.values(docs)) {
+  function bib(rows = Object.values(docs)) {
     return rows
       .filter((x) => !x.trash)
       .map(
@@ -264,6 +265,16 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     syncReading(paper);
   }
 
-  return { list, paperTags, edit, folder, bib, changeMark, annotate, cat, folders };
+  return {
+    list,
+    paperTags,
+    edit,
+    folder,
+    bib,
+    changeMark,
+    annotate,
+    cat,
+    folders,
+  };
 }
 module.exports = { createLibrary };

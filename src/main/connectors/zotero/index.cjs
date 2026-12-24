@@ -81,7 +81,7 @@ function createZoteroConnector({
       schemaVersion: snapshot.schemaVersion,
       skippedHtmlCount: snapshot.skippedHtmlCount,
       skippedOtherCount: snapshot.skippedOtherCount,
-      tree:snapshot.collectionTree,
+      tree: snapshot.collectionTree,
       items,
     };
   }
@@ -90,7 +90,7 @@ function createZoteroConnector({
     sourceId: expectedSourceId,
     selections,
     attachmentKeys,
-    background=false,
+    background = false,
     copy = false,
     local = true,
     read = false,
@@ -112,11 +112,12 @@ function createZoteroConnector({
       byKey.get(norm.attachmentKey).push(norm);
     }
 
-    const rawList = Array.isArray(selections) && selections.length
-      ? selections
-      : Array.isArray(attachmentKeys)
-        ? attachmentKeys
-        : [];
+    const rawList =
+      Array.isArray(selections) && selections.length
+        ? selections
+        : Array.isArray(attachmentKeys)
+          ? attachmentKeys
+          : [];
     if (!rawList.length) {
       throw Error("请选择至少一篇 Zotero 论文");
     }
@@ -130,8 +131,16 @@ function createZoteroConnector({
           seenSel.add(selId);
           requested.push({ selId, key: selId.split(":").slice(1).join(":") });
         }
-      } else if (entry && typeof entry === "object" && entry.libraryId != null && entry.attachmentKey) {
-        const selId = String(entry.libraryId).trim() + ":" + String(entry.attachmentKey).trim();
+      } else if (
+        entry &&
+        typeof entry === "object" &&
+        entry.libraryId != null &&
+        entry.attachmentKey
+      ) {
+        const selId =
+          String(entry.libraryId).trim() +
+          ":" +
+          String(entry.attachmentKey).trim();
         if (!seenSel.has(selId)) {
           seenSel.add(selId);
           requested.push({ selId, key: String(entry.attachmentKey).trim() });
@@ -142,9 +151,10 @@ function createZoteroConnector({
         if (matches.length > 1) {
           throw Error("附件标识在多个库中重复，请重新预览后选择：" + k);
         }
-        const selId = matches.length === 1
-          ? matches[0].libraryId + ":" + matches[0].attachmentKey
-          : ":" + k;
+        const selId =
+          matches.length === 1
+            ? matches[0].libraryId + ":" + matches[0].attachmentKey
+            : ":" + k;
         if (!seenSel.has(selId)) {
           seenSel.add(selId);
           requested.push({ selId, key: k });
@@ -182,20 +192,46 @@ function createZoteroConnector({
         continue;
       }
       try {
-        if(computeSourceId(activeDir())!==sourceId)throw Error("Zotero 目录已变更");
-        const prev=linkStore.getLink({connector:"zotero",sourceId,libraryId:norm.libraryId,attachmentKey:key});
-        const linkPaper=(paper)=>linkStore.upsertLink({
-          connector:"zotero",sourceId,libraryId:norm.libraryId,attachmentKey:key,itemKey:norm.itemKey,paperId:paper.id,
-          metadata:prev?.paperId===paper.id?prev.metadata:{title:norm.title,author:norm.author,year:norm.year,doi:norm.doi,venue:norm.venue,collections:norm.collections,tags:norm.tags,sourceVersion:norm.sourceVersion}
+        if (computeSourceId(activeDir()) !== sourceId)
+          throw Error("Zotero 目录已变更");
+        const prev = linkStore.getLink({
+          connector: "zotero",
+          sourceId,
+          libraryId: norm.libraryId,
+          attachmentKey: key,
         });
+        const linkPaper = (paper) =>
+          linkStore.upsertLink({
+            connector: "zotero",
+            sourceId,
+            libraryId: norm.libraryId,
+            attachmentKey: key,
+            itemKey: norm.itemKey,
+            paperId: paper.id,
+            metadata:
+              prev?.paperId === paper.id
+                ? prev.metadata
+                : {
+                    title: norm.title,
+                    author: norm.author,
+                    year: norm.year,
+                    doi: norm.doi,
+                    venue: norm.venue,
+                    collections: norm.collections,
+                    tags: norm.tags,
+                    sourceVersion: norm.sourceVersion,
+                  },
+          });
         const res = await importPdf({
-          previousId:prev?.paperId,linkPaper,
-          stillActive:()=>computeSourceId(activeDir())===sourceId,
-          ...(background?{askVersion:null}:{}),
-          originTags:norm.tags,originCats:norm.collections.map(c=>c.path),
+          previousId: prev?.paperId,
+          linkPaper,
+          stillActive: () => computeSourceId(activeDir()) === sourceId,
+          ...(background ? { askVersion: null } : {}),
+          originTags: norm.tags,
+          originCats: norm.collections.map((c) => c.path),
           file: norm.filePath,
           read: !!read,
-          copy: copy===true,
+          copy: copy === true,
           local: !!local,
           initialMeta: {
             title: norm.title,
@@ -206,7 +242,7 @@ function createZoteroConnector({
             category: norm.primaryCategory,
           },
         });
-        if (["已在回收站","待确认版本","已取消版本"].includes(res.status)) {
+        if (["已在回收站", "待确认版本", "已取消版本"].includes(res.status)) {
           skipped++;
           results.push({
             attachmentKey: key,
@@ -217,7 +253,7 @@ function createZoteroConnector({
           });
           continue;
         }
-        if(!res.linked)linkPaper(res.paper);
+        if (!res.linked) linkPaper(res.paper);
         if (res.status === "成功") {
           imported++;
           results.push({

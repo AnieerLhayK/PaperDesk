@@ -235,10 +235,10 @@ async function run() {
     assert.equal(await modal.locator(".zoteroItem").count(), 3);
     assert.equal(await modal.locator("img").count(), 0);
     assert.equal(await modal.getByText(title, { exact: true }).count(), 1);
-    assert.ok((await modal.boundingBox()).width>760,"宽弹窗");
+    assert.ok((await modal.boundingBox()).width > 760, "宽弹窗");
     await box(2).click();
     await modal.locator("#zoteroSearch").fill("onerror");
-    assert.match(await modal.locator("#zCount").innerText(),/隐藏 1/);
+    assert.match(await modal.locator("#zCount").innerText(), /隐藏 1/);
     await modal.locator("#zReview").click();
     assert.ok(await box(2).isChecked());
     await modal.locator("#zReview").click();
@@ -261,10 +261,12 @@ async function run() {
       await w.locator(".item[data-id]").innerText(),
       /Study <img src=x onerror=1> & "quotes"/,
     );
-    assert.ok(await w.evaluate(async () => {
-      const id = (await desk.call("state")).list[0].id;
-      return (await desk.call("pdf", { id })).length > 0;
-    }));
+    assert.ok(
+      await w.evaluate(async () => {
+        const id = (await desk.call("state")).list[0].id;
+        return (await desk.call("pdf", { id })).length > 0;
+      }),
+    );
     const db = new DatabaseSync(file, { readOnly: true });
     try {
       const rows = db.prepare("SELECT * FROM connector_links").all();

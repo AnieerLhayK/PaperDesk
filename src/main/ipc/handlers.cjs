@@ -22,7 +22,8 @@ function libraryHandlers({
   win,
   lib,
   shell,
-  backup: runBackup,backupOps,
+  backup: runBackup,
+  backupOps,
 }) {
   return {
     async info(a) {
@@ -41,8 +42,10 @@ function libraryHandlers({
     async reveal() {
       return shell.openPath(lib);
     },
-    async backups(a){return backupOps(a)},
-    async backup(a={}) {
+    async backups(a) {
+      return backupOps(a);
+    },
+    async backup(a = {}) {
       return runBackup(a.mode);
     },
     async bib() {
@@ -54,27 +57,77 @@ function libraryHandlers({
   };
 }
 
-const {resolvePdf}=require("../services/sources.cjs");
-function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading, dialog, win, save }) {
+const { resolvePdf } = require("../services/sources.cjs");
+function readingHandlers({
+  docs,
+  library,
+  lib,
+  pdfDir,
+  shell,
+  syncReading,
+  dialog,
+  win,
+  save,
+}) {
   return {
-    async locatePdf({id}){
-     const p=docs[id];
-     if(!p||p.id!==id)throw Error("未找到论文");
-     const choice=await dialog.showOpenDialog(win,{properties:["openFile"],filters:[{name:"PDF",extensions:["pdf"]}]});
-     if(choice.canceled)return false;
-     const {readSource,inside}=require("../services/sources.cjs");
-     const src=await readSource(choice.filePaths[0]);
-     if(src.id!==id||inside(lib,src.file))throw Error("请选择内容一致的外部 PDF");
-     const sources=[...new Set([src.file,...(p.sources||[])])];
-     save({...p,sources});
-     p.sources=sources;
-     return true;
+    async versions({ id }) {
+      const paper = docs[id];
+      if (!paper || paper.id !== id) throw Error("未找到论文");
+      const group = paper.versionGroup || id;
+      const versions = [];
+      for (const row of Object.values(docs)) {
+        if (row.trash || (row.versionGroup || row.id) !== group) continue;
+        let available = true;
+        try {
+          await resolvePdf(row, pdfDir);
+        } catch {
+          available = false;
+        }
+        versions.push({
+          id: row.id,
+          title: row.title,
+          total: row.total,
+          versionNumber: row.versionNumber,
+          available,
+        });
+      }
+      return versions.sort(
+        (x, y) => (y.versionNumber || 1) - (x.versionNumber || 1),
+      );
+    },
+    async locatePdf({ id }) {
+      const p = docs[id];
+      if (!p || p.id !== id) throw Error("未找到论文");
+      const choice = await dialog.showOpenDialog(win, {
+        properties: ["openFile"],
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (choice.canceled) return false;
+      const { readSource, inside } = require("../services/sources.cjs");
+      const src = await readSource(choice.filePaths[0]);
+      if (src.id !== id || inside(lib, src.file))
+        throw Error("请选择内容一致的外部 PDF");
+      const sources = [...new Set([src.file, ...(p.sources || [])])];
+      const next = { ...p, sources, missing: false };
+      if (
+        p.owned !== false &&
+        !fs.lstatSync(
+          require("../services/sources.cjs").ownedPath(pdfDir, id),
+          { throwIfNoEntry: false },
+        )
+      )
+        next.owned = false;
+      save(next);
+      Object.assign(p, next);
+      syncReading(p);
+      return true;
     },
     async figures({ id }) {
       if (!Object.hasOwn(docs, id) || !/^[a-f0-9]{64}$/.test(id))
         throw Error("未找到论文");
-      return require("../services/figures.cjs").cached(id,
-        (await resolvePdf(docs[id],pdfDir)).file,
+      return require("../services/figures.cjs").cached(
+        id,
+        (await resolvePdf(docs[id], pdfDir)).file,
       );
     },
     async copyFigure({ data }) {
@@ -91,7 +144,7 @@ function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading, dialo
     },
     async pdf(a) {
       const p = docs[a.id];
-      if (p) return (await resolvePdf(p,pdfDir)).data;
+      if (p) return (await resolvePdf(p, pdfDir)).data;
     },
     async highlight(a) {
       const p = docs[a.id];
@@ -245,10 +298,18 @@ function sessionHandlers({ library, prefs, lib, tasks, save }, session) {
     },
   };
 }
-function connectorHandlers({ sync, connectors, zotero, dialog, win, prefs, save }) {
+function connectorHandlers({
+  sync,
+  connectors,
+  zotero,
+  dialog,
+  win,
+  prefs,
+  save,
+}) {
   return {
     "connectors.list": async () => connectors.list(),
-    "zotero.sync": async (a)=>sync.check(a),
+    "zotero.sync": async (a) => sync.check(a),
     "zotero.status": async () => zotero.status(),
     "zotero.chooseDir": async () => {
       const sel = await dialog.showOpenDialog(win, {
@@ -261,12 +322,18 @@ function connectorHandlers({ sync, connectors, zotero, dialog, win, prefs, save 
       save();
       return { canceled: false, status: zotero.status() };
     },
-    "zotero.preview": async (a={}) => {
-      const report=a.refresh ? await sync.check():sync?.report;
-      if(a.refresh&&prefs.syncPaused){prefs.syncPaused=false;save()}
-      const preview=zotero.preview();
-      if(report?.sourceId===preview.sourceId)preview.report=report;
-      preview.rules=prefs.zoteroScopes?.[preview.sourceId]||{include:[],exclude:[]};
+    "zotero.preview": async (a = {}) => {
+      const report = a.refresh ? await sync.check() : sync?.report;
+      if (a.refresh && prefs.syncPaused) {
+        prefs.syncPaused = false;
+        save();
+      }
+      const preview = zotero.preview();
+      if (report?.sourceId === preview.sourceId) preview.report = report;
+      preview.rules = prefs.zoteroScopes?.[preview.sourceId] || {
+        include: [],
+        exclude: [],
+      };
       return preview;
     },
     "zotero.import": async (a) => zotero.importSelected(a),
@@ -280,7 +347,9 @@ function registerDeskHandlers(registry, context) {
       this.auth = context.refreshAuth();
     },
   };
-  registry.registerMany({paperFiles:require("../services/file-actions.cjs").fileActions(context)});
+  registry.registerMany({
+    paperFiles: require("../services/file-actions.cjs").fileActions(context),
+  });
   registry.registerMany(libraryHandlers(context));
   registry.registerMany(readingHandlers(context));
   registry.registerMany(importHandlers(context));

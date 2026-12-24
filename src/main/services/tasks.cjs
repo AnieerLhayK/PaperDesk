@@ -448,7 +448,9 @@ function createTaskService({
     shutdown,
     paperEdited,
     schedule,
-    rollbackImport(id){jobs=jobs.filter(j=>j.id!==id)},
+    rollbackImport(id) {
+      jobs = jobs.filter((j) => j.id !== id);
+    },
     pump,
     preempt,
     currentRoute,

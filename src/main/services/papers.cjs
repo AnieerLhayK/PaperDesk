@@ -1,8 +1,5 @@
-const path=require("node:path");
-const {
-  getProfile,
-  classifyPaper,
-} = require("../classification/profiles.cjs");
+const path = require("node:path");
+const { getProfile, classifyPaper } = require("../classification/profiles.cjs");
 function layout(items) {
   let lines = [],
     row = null;
@@ -28,7 +25,8 @@ function layout(items) {
 }
 async function read(file, dir, options = {}) {
   const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const {data,id}=options.source || await require("./sources.cjs").readSource(file);
+  const { data, id } =
+    options.source || (await require("./sources.cjs").readSource(file));
   const resources =
     path.dirname(require.resolve("pdfjs-dist/package.json")) + path.sep;
   const doc = await pdf.getDocument({

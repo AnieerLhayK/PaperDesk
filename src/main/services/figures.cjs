@@ -29,14 +29,14 @@ async function extract(file) {
   return null;
 }
 
-const layouts=new Map();
-async function cached(id,file){
- if(layouts.has(id))return layouts.get(id);
- const layout=await extract(file);
- if(layout){
- if(layouts.size>=16)layouts.delete(layouts.keys().next().value);
- layouts.set(id,layout);
- }
- return layout;
+const layouts = new Map();
+async function cached(id, file) {
+  if (layouts.has(id)) return layouts.get(id);
+  const layout = await extract(file);
+  if (layout) {
+    if (layouts.size >= 16) layouts.delete(layouts.keys().next().value);
+    layouts.set(id, layout);
+  }
+  return layout;
 }
-module.exports = { extract,cached,clear:id=>layouts.delete(id) };
+module.exports = { extract, cached, clear: (id) => layouts.delete(id) };

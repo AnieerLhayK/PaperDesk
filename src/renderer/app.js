@@ -58,7 +58,7 @@ const statuses = ["未读", "在读", "已读"],
 let state,
   view = 0,
   category = "",
-  zoteroFilter="",
+  zoteroFilter = "",
   tagFilter = "",
   q = "",
   sort = "added",
@@ -430,7 +430,11 @@ function tagsCell(paper) {
     '" data-v="' +
     esc(paper.id) +
     '">' +
-    (paper.zoteroTags||[]).map(tag=>btn("tagFilter",tag,"","paperTag sourceTag",tag,"Zotero 只读标签")).join("")+
+    (paper.zoteroTags || [])
+      .map((tag) =>
+        btn("tagFilter", tag, "", "paperTag sourceTag", tag, "Zotero 只读标签"),
+      )
+      .join("") +
     tags
       .map((tag) =>
         btn("tagFilter", tag, "", "paperTag", tag, "筛选标签 " + tag),
@@ -485,9 +489,14 @@ function shelf() {
     .filter(
       (d) =>
         visible(d) &&
-        (!zoteroFilter||d.zoteroCollections?.some(c=>c===zoteroFilter||c.startsWith(zoteroFilter+"/"))) &&
+        (!zoteroFilter ||
+          d.zoteroCollections?.some(
+            (c) => c === zoteroFilter || c.startsWith(zoteroFilter + "/"),
+          )) &&
         (!tagFilter ||
-          [...(d.tags||[]),...(d.zoteroTags||[])].some((tag) => tagKey(tag) === tagKey(tagFilter))) &&
+          [...(d.tags || []), ...(d.zoteroTags || [])].some(
+            (tag) => tagKey(tag) === tagKey(tagFilter),
+          )) &&
         (!category ||
           d.category === category ||
           d.category.startsWith(category + "/")),
@@ -503,8 +512,23 @@ function shelf() {
     "</h1><small>" +
     list.length +
     ' 篇</small><div class="space"></div>';
-  const zPaths=[...new Set(state.list.flatMap(x=>x.zoteroCollections||[]))].sort();
-  if(zPaths.length||zoteroFilter)body+='<select id="sourceCategory" aria-label="Zotero 来源分类" style="max-width:180px"><option value="">Zotero 全部分类</option>'+zPaths.map(c=>'<option '+(c===zoteroFilter?"selected":"")+'>'+esc(c)+'</option>').join("")+'</select>';
+  const zPaths = [
+    ...new Set(state.list.flatMap((x) => x.zoteroCollections || [])),
+  ].sort();
+  if (zPaths.length || zoteroFilter)
+    body +=
+      '<select id="sourceCategory" aria-label="Zotero 来源分类" style="max-width:180px"><option value="">Zotero 全部分类</option>' +
+      zPaths
+        .map(
+          (c) =>
+            "<option " +
+            (c === zoteroFilter ? "selected" : "") +
+            ">" +
+            esc(c) +
+            "</option>",
+        )
+        .join("") +
+      "</select>";
   if (tagFilter)
     body += btn("clearTag", tagFilter, "x", "paperTag", "", "清除标签筛选");
   if (list.length)
@@ -591,7 +615,7 @@ function shelf() {
             '" data-v="' +
             d.id +
             '"><div><h3>' +
-            esc(d.title) +
+            esc((d.missing ? "[待重新定位] " : "") + d.title) +
             '</h3><small class="clip">' +
             esc(
               [d.chinese || d.author, d.lang, d.total + " 页", inf]
@@ -662,7 +686,13 @@ async function load(id) {
   icons();
 }
 desk.update((id) => load(id));
-document.addEventListener("change",e=>{if(e.target.id==="sourceCategory"){zoteroFilter=e.target.value;shelf();icons()}});
+document.addEventListener("change", (e) => {
+  if (e.target.id === "sourceCategory") {
+    zoteroFilter = e.target.value;
+    shelf();
+    icons();
+  }
+});
 $("query").oninput = (e) => {
   q = e.target.value.trim();
   load();
@@ -812,8 +842,8 @@ async function find(ai) {
     el.textContent = e.message;
   }
 }
-import {mountBackups} from "./backups.js";
-const backupPanel=mountBackups({$,esc,call,show,flash});
+import { mountBackups } from "./backups.js";
+const backupPanel = mountBackups({ $, esc, call, show, flash });
 function settings() {
   show(
     "settings",
@@ -1216,10 +1246,14 @@ async function open(id) {
     pdf = doc;
     render();
   } catch (e) {
-    if(p?.id!==id)return;
-    $("paper").innerHTML = esc("原文无法打开。" + e.message)+btn("locatePdf","重新定位","","border",id);
-    if(Object.keys(p.translations).length) $("paper").innerHTML+=Object.entries(p.translations).map(([page,text])=>"<h3>第 "+esc(page)+" 页</h3>"+md(text)).join("");
-
+    if (p?.id !== id) return;
+    $("paper").innerHTML =
+      esc("原文无法打开。" + e.message) +
+      btn("locatePdf", "重新定位", "", "border", id);
+    if (Object.keys(p.translations).length)
+      $("paper").innerHTML += Object.entries(p.translations)
+        .map(([page, text]) => "<h3>第 " + esc(page) + " 页</h3>" + md(text))
+        .join("");
   }
 }
 function topbar() {
@@ -1233,7 +1267,7 @@ function topbar() {
     esc(p.title) +
     "</strong>" +
     btn("star", "", "star", p.star ? "star" : "", p.id, "收藏") +
-    btn("versions","版本","","",p.id,"查看文献版本") +
+    btn("versions", "版本", "", "", p.id, "查看文献版本") +
     btn("edit", "", "ellipsis", "", p.id, "编辑论文") +
     btn(
       "status",
@@ -2126,7 +2160,7 @@ async function action(k, v) {
       return;
     case "view":
     case "filter":
-      zoteroFilter=tagFilter = "";
+      zoteroFilter = tagFilter = "";
       view = k === "view" ? +v : view === 7 ? 7 : 0;
       category = k === "filter" ? v : "";
       sort = view === 5 ? "visited" : "added";
@@ -2249,22 +2283,40 @@ async function action(k, v) {
       if (p) await action("back");
       break;
     case "versions": {
-      const {list}=await call("state");
-      const current=list.find(x=>x.id===v);
-      if(!current)return;
-      const group=current.versionGroup||v;
-      const versions=list.filter(x=>(x.versionGroup||x.id)===group&&!x.trash).sort((x,y)=>(y.versionNumber||1)-(x.versionNumber||1));
-      show("versions","文献版本",versions.map(x=>btn("switchVersion","V"+(x.versionNumber||1)+" · "+x.title+" · "+x.total+" 页"+(x.id===v?"（当前）":""),"","border",x.id)).join("<br>"));
+      const versions = await call("versions", { id: v });
+      show(
+        "versions",
+        "文献版本",
+        versions
+          .map((x) =>
+            btn(
+              "switchVersion",
+              "V" +
+                (x.versionNumber || 1) +
+                " · " +
+                x.title +
+                " · " +
+                x.total +
+                " 页 · " +
+                (x.available ? "原文可用" : "待重新定位") +
+                (x.id === v ? "（当前）" : ""),
+              "",
+              "border",
+              x.id,
+            ),
+          )
+          .join("<br>"),
+      );
       return;
     }
     case "switchVersion":
       close();
-      if(v===p?.id)return;
+      if (v === p?.id) return;
       await action("back");
-      if(!p)return open(v);
+      if (!p) return open(v);
       return;
     case "locatePdf":
-      if(await call("locatePdf",{id:v}))return open(v);
+      if (await call("locatePdf", { id: v })) return open(v);
       return;
     case "read":
       return open(v);
@@ -2442,8 +2494,8 @@ function appendNote(text) {
   $("notes").focus();
   render(false);
 }
-import {mountPaperMenu} from "./paper-menu.js";
-mountPaperMenu({call,flash,show,close,action,docs:()=>state.list});
+import { mountPaperMenu } from "./paper-menu.js";
+mountPaperMenu({ call, flash, show, close, action, docs: () => state.list });
 document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-do]");
   if (t)

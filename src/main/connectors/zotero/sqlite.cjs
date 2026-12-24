@@ -5,13 +5,25 @@ const { DatabaseSync } = require("node:sqlite");
 
 const REQUIRED_SCHEMA = {
   items: ["itemID", "libraryID", "key", "version"],
-  itemAttachments: ["itemID", "parentItemID", "linkMode", "contentType", "path"],
+  itemAttachments: [
+    "itemID",
+    "parentItemID",
+    "linkMode",
+    "contentType",
+    "path",
+  ],
   itemData: ["itemID", "fieldID", "valueID"],
   fields: ["fieldID", "fieldName"],
   itemDataValues: ["valueID", "value"],
   itemCreators: ["itemID", "creatorID", "orderIndex"],
   creators: ["creatorID", "firstName", "lastName", "fieldMode"],
-  collections: ["collectionID", "collectionName", "parentCollectionID", "libraryID", "key"],
+  collections: [
+    "collectionID",
+    "collectionName",
+    "parentCollectionID",
+    "libraryID",
+    "key",
+  ],
   collectionItems: ["collectionID", "itemID"],
   tags: ["tagID", "name"],
   itemTags: ["itemID", "tagID"],
@@ -101,7 +113,10 @@ function isPdfFile(filePath) {
 }
 
 function resolveStoredPdfPath(zoteroDir, attachmentKey, rawPath) {
-  if (typeof attachmentKey !== "string" || !/^[A-Za-z0-9_-]{1,32}$/.test(attachmentKey)) {
+  if (
+    typeof attachmentKey !== "string" ||
+    !/^[A-Za-z0-9_-]{1,32}$/.test(attachmentKey)
+  ) {
     return { ok: false, reason: "无效的附件标识" };
   }
   if (typeof rawPath !== "string" || !rawPath.startsWith("storage:")) {
@@ -142,7 +157,12 @@ function resolveStoredPdfPath(zoteroDir, attachmentKey, rawPath) {
   const realStorage = fs.realpathSync(storageRoot);
   const realCandidate = fs.realpathSync(candidate);
   const rel = path.relative(realStorage, realCandidate);
-  if (!rel || path.isAbsolute(rel) || rel === ".." || rel.startsWith(".." + path.sep)) {
+  if (
+    !rel ||
+    path.isAbsolute(rel) ||
+    rel === ".." ||
+    rel.startsWith(".." + path.sep)
+  ) {
     return { ok: false, reason: "附件路径超出 storage 目录边界" };
   }
   if (!isPdfFile(realCandidate)) {
@@ -244,7 +264,7 @@ function readZoteroSnapshot(dir) {
     const collectionsByItem = new Map();
     const tagsByItem = new Map();
 
-    const collectionTree=[];
+    const collectionTree = [];
     if (metaIds.size > 0) {
       const idList = [...metaIds];
       const chunkSize = 400;
@@ -270,21 +290,36 @@ function readZoteroSnapshot(dir) {
         while (cur && !seen.has(cur.collectionID) && depth < 32) {
           seen.add(cur.collectionID);
           depth++;
-          if (cur.collectionName?.trim()) parts.unshift(cur.collectionName.trim());
-          cur = cur.parentCollectionID != null ? allCols.get(cur.parentCollectionID) : null;
+          if (cur.collectionName?.trim())
+            parts.unshift(cur.collectionName.trim());
+          cur =
+            cur.parentCollectionID != null
+              ? allCols.get(cur.parentCollectionID)
+              : null;
         }
         return parts.join("/");
       }
 
-      for(const col of allCols.values()){
-        const ancestors=[],seen=new Set();
-        let cur=col;
-        while(cur&&!seen.has(cur.collectionID)&&cur.libraryID===col.libraryID){
-          seen.add(cur.collectionID);ancestors.unshift(cur.key);
-          cur=allCols.get(cur.parentCollectionID);
+      for (const col of allCols.values()) {
+        const ancestors = [],
+          seen = new Set();
+        let cur = col;
+        while (
+          cur &&
+          !seen.has(cur.collectionID) &&
+          cur.libraryID === col.libraryID
+        ) {
+          seen.add(cur.collectionID);
+          ancestors.unshift(cur.key);
+          cur = allCols.get(cur.parentCollectionID);
         }
-        col.ancestors=ancestors;
-        collectionTree.push({key:col.key,libraryId:String(col.libraryID),path:buildCollectionPath(col.collectionID),ancestors});
+        col.ancestors = ancestors;
+        collectionTree.push({
+          key: col.key,
+          libraryId: String(col.libraryID),
+          path: buildCollectionPath(col.collectionID),
+          ancestors,
+        });
       }
       for (const chunk of chunks) {
         const placeholders = chunk.map(() => "?").join(",");
@@ -326,8 +361,11 @@ function readZoteroSnapshot(dir) {
           if (!col) continue;
           const fullPath = buildCollectionPath(col.collectionID);
           if (!fullPath) continue;
-          if (!collectionsByItem.has(r.itemID)) collectionsByItem.set(r.itemID, []);
-          collectionsByItem.get(r.itemID).push({ key: col.key, path: fullPath, ancestors:col.ancestors });
+          if (!collectionsByItem.has(r.itemID))
+            collectionsByItem.set(r.itemID, []);
+          collectionsByItem
+            .get(r.itemID)
+            .push({ key: col.key, path: fullPath, ancestors: col.ancestors });
         }
 
         for (const r of db

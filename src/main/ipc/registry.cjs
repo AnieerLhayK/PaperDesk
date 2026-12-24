@@ -13,15 +13,19 @@ function createIpcRegistry() {
     if (!handlers.has(op)) throw Error("Unknown IPC operation: " + op);
     return handlers.get(op)(args, event);
   }
-  let active=0;
-  function attach(ipcMain, channel, { isAllowedSender,locked=()=>false }) {
+  let active = 0;
+  function attach(ipcMain, channel, { isAllowedSender, locked = () => false }) {
     ipcMain.handle(channel, async (e, op, a = {}) => {
       if (!isAllowedSender(e.sender)) throw Error("访问被拒绝");
-      if(locked())throw Error("正在恢复文献库");
+      if (locked()) throw Error("正在恢复文献库");
       active++;
-      try{return await dispatch(op, a, e)}finally{active--}
+      try {
+        return await dispatch(op, a, e);
+      } finally {
+        active--;
+      }
     });
   }
-  return { register, registerMany, dispatch, attach,busy:()=>active>1 };
+  return { register, registerMany, dispatch, attach, busy: () => active > 1 };
 }
 module.exports = { createIpcRegistry };

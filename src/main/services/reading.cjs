@@ -3,13 +3,29 @@ const fs = require("node:fs"),
   path = require("node:path");
 function directory(lib, p) {
   if (!/^[0-9a-f]{64}$/.test(p.id)) throw Error("无效的论文标识");
-  return path.join(lib, "reading", p.id);
+  const dir = path.join(lib, "reading", p.id);
+  for (const current of [lib, path.dirname(dir), dir]) {
+    const info = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (info && (!info.isDirectory() || info.isSymbolicLink()))
+      throw Error("阅读目录不安全");
+  }
+  return dir;
 }
 function write(file, text) {
-  const tmp = file + ".tmp";
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw Error("阅读文件不安全");
+  const tmp = path.join(
+    path.dirname(file),
+    require("node:crypto").randomBytes(8).toString("hex") + ".tmp",
+  );
   if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === text) return;
-  fs.writeFileSync(tmp, text, { encoding: "utf8", flush: true });
-  fs.renameSync(tmp, file);
+  fs.writeFileSync(tmp, text, { encoding: "utf8", flush: true, flag: "wx" });
+  try {
+    fs.renameSync(tmp, file);
+  } catch (error) {
+    fs.unlinkSync(tmp);
+    throw error;
+  }
 }
 function mirror(lib, p, part) {
   const dir = directory(lib, p);
@@ -19,7 +35,11 @@ function mirror(lib, p, part) {
       path.join(dir, name + ".md"),
       "# " +
         p.title +
-        "\n\n" + (p.owned===false ? "请在 PaperDesk 中打开已校验的外部原文" : "[查看原始 PDF](../../originals/"+p.id+".pdf)") + "\n\n" +
+        "\n\n" +
+        (p.owned === false
+          ? "请在 PaperDesk 中打开已校验的外部原文"
+          : "[查看原始 PDF](../../originals/" + p.id + ".pdf)") +
+        "\n\n" +
         body +
         "\n",
     );

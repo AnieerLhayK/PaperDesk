@@ -31,8 +31,9 @@ const {
   appRoot,
   defaultUserDataDir,
 });
-const restore=require("./services/restore.cjs");
-let swap,restoring=false;
+const restore = require("./services/restore.cjs");
+let swap,
+  restoring = false;
 for (const d of [cwd, backups]) fs.mkdirSync(d, { recursive: true });
 app.setPath("userData", cache);
 app.setPath("sessionData", cache);
@@ -55,8 +56,13 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(open)
     .catch((e) => {
-      if(swap){
-        try{db?.close();restore.rollback(swap)}catch(failure){e.message+=" · 回滚受阻，已保留两个目录："+failure.message}
+      if (swap) {
+        try {
+          db?.close();
+          restore.rollback(swap);
+        } catch (failure) {
+          e.message += " · 回滚受阻，已保留两个目录：" + failure.message;
+        }
       }
       fs.writeFileSync(path.join(root, "error.log"), e.stack);
       dialog.showErrorBox("PaperDesk", e.message);
@@ -74,8 +80,8 @@ const providers = require("./ai/providers.cjs").create(
   require("electron").safeStorage,
 );
 async function open() {
-  swap=restore.activateRestore(root);
-  fs.mkdirSync(pdfDir,{recursive:true});
+  swap = restore.activateRestore(root);
+  fs.mkdirSync(pdfDir, { recursive: true });
   await providers.init();
   db = openDatabase(lib);
   const stored = db.load();
@@ -137,9 +143,24 @@ async function open() {
   const registry = createIpcRegistry();
   const linkStore = createConnectorLinks(db);
   const connectors = createConnectorRegistry();
-  async function askVersion(old,next){
-    const {response}=await dialog.showMessageBox(win,{type:"question",buttons:["取消","建立新版本"],cancelId:0,defaultId:0,message:"原 PDF 内容已变化",detail:old.title+"（"+old.total+" 页） → "+next.title+"（"+next.total+" 页）。旧版记录将保留。外部文件被覆盖后可能无法打开旧原文。"});
-    return response===1;
+  async function askVersion(old, next) {
+    const { response } = await dialog.showMessageBox(win, {
+      type: "question",
+      buttons: ["取消", "建立新版本"],
+      cancelId: 0,
+      defaultId: 0,
+      message: "原 PDF 内容已变化",
+      detail:
+        old.title +
+        "（" +
+        old.total +
+        " 页） → " +
+        next.title +
+        "（" +
+        next.total +
+        " 页）。旧版记录将保留。外部文件被覆盖后可能无法打开旧原文。",
+    });
+    return response === 1;
   }
   const zotero = createZoteroConnector({
     getDir: () => prefs.zoteroDir,
@@ -165,8 +186,18 @@ async function open() {
       }),
   });
   connectors.register(zotero);
-  const sync=require("./connectors/zotero/sync.cjs").createSync({zotero,linkStore,docs,prefs,save,sourceId:require("./connectors/zotero/index.cjs").computeSourceId});
-  if(!test&&!prefs.syncPaused)win.webContents.once("did-finish-load",()=>sync.check().catch(error=>console.warn("Zotero",error.message)));
+  const sync = require("./connectors/zotero/sync.cjs").createSync({
+    zotero,
+    linkStore,
+    docs,
+    prefs,
+    save,
+    sourceId: require("./connectors/zotero/index.cjs").computeSourceId,
+  });
+  if (!test && !prefs.syncPaused)
+    win.webContents.once("did-finish-load", () =>
+      sync.check().catch((error) => console.warn("Zotero", error.message)),
+    );
   registerDeskHandlers(registry, {
     sync,
     askVersion,
@@ -177,25 +208,53 @@ async function open() {
     win,
     lib,
     shell,
-    backup: (mode) => backupLibrary({ db, lib, pdfDir, backups,mode }),
-    backupOps:async({op,id,mode,token})=>{
-     const ctx={root,lib,docs,pdfDir,backups};
-     if(op==="history")return {items:restore.history(backups),backups};
-     if(op==="estimate")return require("./services/backup.cjs").estimate({...ctx,mode});
-     if(op==="preview")return restore.prepareRestore({...ctx,id});
-     if(op!=="restore")throw Error("无效的备份操作");
-     if(sync.busy||registry.busy()||tasks.snapshot().searching||tasks.snapshot().jobs.some(j=>j.active))throw Error("请等待同步、导入或 AI 任务结束后再恢复");
-     restoring=true;
-     try{
-       const preview=await restore.prepareRestore({...ctx,id});
-       if(preview.token!==token)throw Error("备份或来源已变化，请重新预览");
-       const confirm=await dialog.showMessageBox(win,{type:"warning",buttons:["取消","恢复并重启"],cancelId:0,defaultId:0,message:"确认恢复整个文献库？",detail:id+" · "+preview.count+" 篇，"+preview.missing.length+" 篇待重新定位。当前库将完整保留，恢复后暂停任务和同步。"});
-       if(confirm.response!==1){restoring=false;return false}
-       await restore.prepareRestore({...ctx,id,stage:true,token});
-       tasks.shutdown();
-       if(!test)app.relaunch();
-       app.exit(0);
-     }catch(err){restoring=false;throw err}
+    backup: (mode) => backupLibrary({ db, lib, pdfDir, backups, mode }),
+    backupOps: async ({ op, id, mode, token }) => {
+      const ctx = { root, lib, docs, pdfDir, backups, prefs };
+      if (op === "history") return { items: restore.history(backups), backups };
+      if (op === "estimate")
+        return require("./services/backup.cjs").estimate({ ...ctx, mode });
+      if (op === "preview") return restore.prepareRestore({ ...ctx, id });
+      if (op !== "restore") throw Error("无效的备份操作");
+      if (
+        sync.busy ||
+        registry.busy() ||
+        tasks.snapshot().searching ||
+        tasks.snapshot().jobs.some((j) => j.active)
+      )
+        throw Error("请等待同步、导入或 AI 任务结束后再恢复");
+      restoring = true;
+      try {
+        const preview = await restore.prepareRestore({ ...ctx, id });
+        if (preview.token !== token)
+          throw Error("备份或来源已变化，请重新预览");
+        const confirm = await dialog.showMessageBox(win, {
+          type: "warning",
+          buttons: ["取消", "恢复并重启"],
+          cancelId: 0,
+          defaultId: 0,
+          message: "确认恢复整个文献库？",
+          detail:
+            id +
+            " · " +
+            preview.count +
+            " 篇，" +
+            preview.missing.length +
+            " 篇待重新定位。当前库将完整保留，恢复后暂停任务和同步。",
+        });
+        if (confirm.response !== 1) {
+          restoring = false;
+          return false;
+        }
+        await restore.prepareRestore({ ...ctx, id, stage: true, token });
+        tasks.shutdown();
+        db.close();
+        if (!test) app.relaunch();
+        app.exit(0);
+      } catch (err) {
+        restoring = false;
+        throw err;
+      }
     },
     pdfDir,
     syncReading,
@@ -209,10 +268,13 @@ async function open() {
     zotero,
   });
   const isAllowedSender = (sender) => !!win && sender === win.webContents;
-  registry.attach(ipcMain, "desk", { isAllowedSender, locked:()=>restoring });
+  registry.attach(ipcMain, "desk", {
+    isAllowedSender,
+    locked: () => restoring,
+  });
   ipcMain.on("flushNotes", (e, a) => {
     try {
-      if (restoring||!isAllowedSender(e.sender)) throw Error();
+      if (restoring || !isAllowedSender(e.sender)) throw Error();
       library.annotate(a);
       e.returnValue = true;
     } catch {
@@ -221,12 +283,13 @@ async function open() {
   });
 
   await win.loadFile(path.join(appRoot, "src/renderer/index.html"));
-  restore.finishRestore(swap);swap=undefined;
+  restore.finishRestore(swap);
+  swap = undefined;
   tasks.pump();
 }
-function save(p, nextPrefs = prefs,extra) {
+function save(p, nextPrefs = prefs, extra) {
   const changes = Array.isArray(p) ? p : p ? [p] : [];
-  db.save(changes, tasks.jobs, nextPrefs,extra);
+  db.save(changes, tasks.jobs, nextPrefs, extra);
   if (win && !win.isDestroyed()) win.webContents.send("change", p?.id || "");
 }
 function syncReading(p, part) {
