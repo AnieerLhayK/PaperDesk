@@ -1,3 +1,4 @@
+const { pdfContentId } = require("../../services/sources.cjs");
 const fields = ["title", "author", "year", "venue", "doi"];
 function mergeFields(p, old, next) {
   const changes = {},
@@ -139,17 +140,15 @@ function createSync({ zotero, linkStore, docs, prefs, save, sourceId }) {
         changes.push({ key: k, title: x.title, status: "附件缺失" });
         continue;
       }
-      let src;
+      let digest;
       try {
-        src = await require("../../services/sources.cjs").readSource(
-          x.filePath,
-        );
+        digest = await pdfContentId(x.filePath);
       } catch {
         changes.push({ key: k, title: x.title, status: "文件读取失败" });
         continue;
       }
       verify();
-      if (src.id !== p.id) {
+      if (digest !== p.id) {
         changes.push({ key: k, title: x.title, status: "版本变化" });
         continue;
       }

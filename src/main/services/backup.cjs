@@ -1,7 +1,12 @@
 const fs = require("node:fs"),
   path = require("node:path"),
   { DatabaseSync } = require("node:sqlite");
-const { resolvePdf, readSource, ownedPath, hash } = require("./sources.cjs");
+const {
+  resolvePdf,
+  pdfContentId,
+  ownedPath,
+  hashFile,
+} = require("./sources.cjs");
 const reading = require("./reading.cjs");
 const modes = ["light", "standard", "full"];
 const stamp = () => new Date().toISOString().replace(/[:.]/g, "-");
@@ -21,7 +26,7 @@ function inspectDb(dir) {
     if (db.prepare("PRAGMA quick_check").get().quick_check !== "ok")
       throw Error("备份数据库损坏");
     const docs = {};
-    for (const { k, v } of db.prepare("SELECT k,v FROM kv").all()) {
+    for (const { k, v } of db.prepare("SELECT k,v FROM kv").iterate()) {
       const p = JSON.parse(v);
       if (["jobs", "prefs"].includes(k)) continue;
       if (!/^[0-9a-f]{64}$/.test(k) || p.id !== k)
@@ -84,7 +89,13 @@ async function estimate({ docs, mode, pdfDir, lib, backups }) {
     available: disk.bsize * disk.bavail,
   };
 }
-async function backupLibrary({ db, pdfDir, backups, mode = "standard" }) {
+async function backupLibrary({
+  db,
+  pdfDir,
+  backups,
+  mode = "standard",
+  automatic = false,
+}) {
   if (!modes.includes(mode)) throw Error("备份模式无效");
   safe(pdfDir, true);
   safe(backups, true);
@@ -104,10 +115,14 @@ async function backupLibrary({ db, pdfDir, backups, mode = "standard" }) {
       originals,
     );
     if (missing.length) throw Error("缺少必需原件：" + missing.join("、"));
-    for (const p of rows) reading.mirror(stage, p);
-    const digest = hash(fs.readFileSync(path.join(stage, "paperdesk.db")));
+    for (const [i, p] of rows.entries()) {
+      reading.mirror(stage, p);
+      if (i % 32 === 31) await new Promise((resolve) => setImmediate(resolve));
+    }
+    const digest = await hashFile(path.join(stage, "paperdesk.db"));
     const manifest = {
       version: 1,
+      ...(automatic ? { automatic: Date.now() } : {}),
       mode,
       ids,
       bytes,
@@ -120,7 +135,7 @@ async function backupLibrary({ db, pdfDir, backups, mode = "standard" }) {
       { flush: true },
     );
     for (const id of ids)
-      if ((await readSource(ownedPath(originals, id))).id !== id)
+      if ((await pdfContentId(ownedPath(originals, id))) !== id)
         throw Error("备份原件校验失败");
     fs.renameSync(stage, dest);
     return dest;
@@ -129,4 +144,72 @@ async function backupLibrary({ db, pdfDir, backups, mode = "standard" }) {
     throw e;
   }
 }
-module.exports = { backupLibrary, estimate, inspectDb, safe, stamp, modes };
+function createBackupManager({
+  prefs,
+  save,
+  history,
+  write,
+  blocked,
+  notify,
+  now = Date.now,
+}) {
+  let busy = false,
+    warning = "",
+    retry = 0;
+  async function run(mode, automatic = false) {
+    if (busy || blocked()) throw Error("备份或恢复进行中");
+    busy = true;
+    try {
+      return await write(mode, automatic);
+    } finally {
+      busy = false;
+    }
+  }
+  function configure({ days, limit }) {
+    if (![0, 1, 7].includes(days) || ![7, 30].includes(limit))
+      throw Error("无效的自动备份配置");
+    const next = { days, limit };
+    save(undefined, { ...prefs, backupPlan: next });
+    prefs.backupPlan = next;
+    warning = "";
+    retry = 0;
+  }
+  async function tick() {
+    const plan = prefs.backupPlan;
+    if (!plan?.days || busy || blocked() || now() < retry) return;
+    try {
+      const copies = history().filter((x) => Number.isSafeInteger(x.automatic));
+      const last = copies.reduce((t, x) => Math.max(t, x.automatic), 0);
+      if (last && now() - last < plan.days * 86400000) return;
+      if (copies.length >= plan.limit)
+        throw Error("已达自动备份上限，请归档旧快照或调整上限");
+      await run("light", true);
+      warning = "";
+    } catch (err) {
+      retry = now() + 3600000;
+      const message = "自动备份暂停：" + err.message;
+      if (warning !== message) notify(message);
+      warning = message;
+    }
+  }
+  return {
+    run,
+    configure,
+    tick,
+    get busy() {
+      return busy;
+    },
+    get warning() {
+      return warning;
+    },
+  };
+}
+module.exports = {
+  createBackupManager,
+  backupLibrary,
+  estimate,
+  inspectDb,
+  safe,
+  stamp,
+  modes,
+};

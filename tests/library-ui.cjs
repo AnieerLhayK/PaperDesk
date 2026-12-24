@@ -205,12 +205,32 @@ assert.deepEqual(fs.readFileSync(path.join(libDir, "paperdesk.db")), original);
       ["组会"],
     );
     saved.close();
+    await w.click('[data-do="settings"]');
+    await w.click('[data-do="health"]');
+    await w.getByText(/已检查 5 篇 · 无可用原文 5 篇/).waitFor();
+    assert.equal(await w.locator("#healthRows button").count(), 5);
+    await w.click('dialog [data-do="close"]');
+    await w.click('[data-do="settings"]');
+    await w.click('[data-do="backup"]');
+    assert.equal(await w.inputValue("#days"), "0");
+    await w.selectOption("#days", "7");
+    await w.click("#schedule");
+    await w
+      .locator("#history")
+      .getByText(/自动 · 轻量/)
+      .waitFor();
+    assert.equal(await w.inputValue("#days"), "7");
+    await w.click("#schedule");
+    await w.waitForFunction(() => !document.querySelector("#backupView").inert);
+    assert.equal(await w.locator("#history button").count(), 1);
+    console.log("PASS: file health report and scheduled light snapshot");
     console.log(
       "PASS: tag editing, filtering, persistence, dropdown order, collapsed subfolders, save, reopen and scroll",
     );
   } finally {
     if (app) await app.close();
   }
+  await largeShelf();
   assert.deepEqual(fs.readFileSync(legacyDb), original);
   assert.throws(() => migrateLegacyData(dir, dataDir), /Ambiguous/);
   console.log(
@@ -220,3 +240,74 @@ assert.deepEqual(fs.readFileSync(path.join(libDir, "paperdesk.db")), original);
   console.error(e);
   process.exitCode = 1;
 });
+
+async function largeShelf() {
+  const stage = stageTestApp(project, "large-shelf-");
+  fs.mkdirSync(stage.libDir, { recursive: true });
+  const store = require("../src/main/storage/database.cjs").openDatabase(
+    stage.libDir,
+  );
+  const folders = Array.from({ length: 100 }, (_, i) => "Group/" + i);
+  try {
+    store.save(
+      Array.from({ length: 10000 }, (_, i) => ({
+        id: (i + 1).toString(16).padStart(64, "0"),
+        title: "Paper " + i,
+        category: folders[i % 100],
+        added: i,
+        status: 0,
+        local: true,
+        owned: false,
+        tags: [],
+        total: 1,
+        page: 1,
+        pages: [i === 0 ? "Last-page needle" : "short sample"],
+        translations: {},
+      })),
+      [],
+      {
+        paused: true,
+        auto: false,
+        consent: false,
+        cats: ["Group", ...folders],
+      },
+    );
+  } finally {
+    store.close();
+  }
+  const app = await _electron.launch(testLaunchOptions(stage.dir));
+  try {
+    const w = await app.firstWindow();
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].webContents.setBackgroundThrottling(
+        false,
+      ),
+    );
+    const rows = w.locator("#shelf .item[data-id]");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 100);
+    assert.equal(
+      await w.locator('[data-cat="Group"] small').innerText(),
+      "10000",
+    );
+    await w.locator('#shelf [data-page="1"]').first().click();
+    assert.equal(await rows.first().locator("h3").innerText(), "Paper 9899");
+    await w.fill("#query", "NEEDLE");
+    await w.waitForFunction(
+      () => document.querySelectorAll("#shelf .item[data-id]").length === 1,
+    );
+    assert.equal(await rows.first().locator("h3").innerText(), "Paper 0");
+    await w.fill("#query", "");
+    await w.waitForFunction(
+      () =>
+        document.querySelector("#shelf .item[data-id] h3")?.textContent ===
+        "Paper 9999",
+    );
+    assert.equal(await rows.count(), 100);
+    console.log(
+      "PASS: 10,000 records, nested counts, 100 rows per page, cross-page text search and reset",
+    );
+  } finally {
+    await app.close();
+  }
+}

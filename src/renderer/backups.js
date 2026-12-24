@@ -21,17 +21,18 @@ export function mountBackups({ $, esc, call, show, flash }) {
     const view = $("backupView"),
       active = () => view.isConnected && $("modal").open && serial === gen;
     const ops = (op, args = {}) => call("backups", { op, ...args });
-    const { items, backups } = await ops("history");
+    const { items, backups, plan, warning } = await ops("history");
     if (!active()) return;
     view.innerHTML =
       "<small>" +
       esc(backups) +
-      '</small><div class="row"><select id="backupMode"><option value="light">轻量 · 仅阅读数据</option><option selected value="standard">标准 · 含库内 PDF</option><option value="full">完整 · 含外部 PDF</option></select><button id="estimateBackup" class="border">检查空间</button><button id="saveBackup" class="primary">创建备份</button></div><p id="backupNotice"></p><h3>备份历史</h3><div id="history">' +
+      '</small><h3>自动备份 · 轻量</h3><div class="row"><select aria-label="自动备份周期" id="days"><option value="0">关闭</option><option value="1">每天</option><option value="7">每周</option></select><select aria-label="备份上限" id="limit"><option value="7">最多 7 份</option><option value="30">最多 30 份</option></select><button class="border" id="schedule">保存计划</button></div><p id="planStatus"></p><small>首次启用即检查。仅保存阅读数据，不含 PDF。达到上限后暂停，旧备份不会被删除。</small><h3>手动备份</h3><div class="row"><select id="backupMode"><option value="light">轻量 · 仅阅读数据</option><option selected value="standard">标准 · 含库内 PDF</option><option value="full">完整 · 含外部 PDF</option></select><button id="estimateBackup" class="border">检查空间</button><button id="saveBackup" class="primary">创建备份</button></div><p id="backupNotice"></p><h3>备份历史</h3><div id="history">' +
       (items
         .map(
           (x, j) =>
             '<div class="row"><span>' +
             esc(x.id) +
+            (x.automatic ? " · 自动" : "") +
             " · " +
             esc(labels[x.mode] || "未知") +
             (x.count != null
@@ -50,6 +51,14 @@ export function mountBackups({ $, esc, call, show, flash }) {
     const mode = $("backupMode"),
       note = $("backupNotice"),
       panel = $("restoreInfo");
+    $("days").value = plan?.days || 0;
+    $("limit").value = plan?.limit || 7;
+    const last = items.find((x) => x.automatic);
+    $("planStatus").textContent =
+      warning ||
+      (last
+        ? "最近自动备份：" + new Date(last.automatic).toLocaleString()
+        : "尚无自动备份");
     let ready;
     mode.onchange = () => {
       ready = null;
@@ -66,6 +75,15 @@ export function mountBackups({ $, esc, call, show, flash }) {
       if (!btn || view.inert) return;
       view.inert = true;
       try {
+        if (btn.id === "schedule") {
+          $("planStatus").textContent = "正在保存计划并检查到期备份…";
+          await ops("schedule", {
+            days: Number($("days").value),
+            limit: Number($("limit").value),
+          });
+          if (active()) await open();
+          return;
+        }
         if (btn.id === "estimateBackup" || btn.id === "saveBackup") {
           const stat = await ops("estimate", { mode: mode.value });
           if (!active()) return;

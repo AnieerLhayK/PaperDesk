@@ -187,7 +187,7 @@ test("desk handlers retain all original operation names", () => {
   );
   assert.deepEqual(
     names.sort(),
-    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf paperFiles versions locatePdf figures copyFigure choose drop import paperTags edit folder prefs auth start task reveal backup backups bib connectors.list zotero.status zotero.sync zotero.chooseDir zotero.preview zotero.import"
+    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf paperFiles versions locatePdf figures copyFigure choose drop import paperTags edit folder prefs auth start task reveal backup backups fileHealth bib connectors.list zotero.status zotero.sync zotero.chooseDir zotero.preview zotero.import"
       .split(" ")
       .sort(),
   );
@@ -746,4 +746,22 @@ test("explicit model refresh rechecks login once and updates shared session stat
   });
   assert.equal((await registry.dispatch("state")).auth, "after");
   assert.equal(probes, 1);
+});
+
+test("opening unmarked papers avoids writes and still persists corrected highlights", () => {
+  const { createLibrary } = require("../src/main/services/library.cjs");
+  const docs = {
+    a: { id: "a" },
+    b: { id: "b", marks: [] },
+    c: { id: "c", marks: [{ text: "one", page: 1 }] },
+  };
+  const writes = [];
+  createLibrary({
+    docs,
+    db: { set: (id) => writes.push(id) },
+    syncReading() {},
+  });
+  assert.deepEqual(writes, ["c"]);
+  assert.deepEqual(docs.a.marks, []);
+  assert.ok(docs.c.marks[0].id);
 });

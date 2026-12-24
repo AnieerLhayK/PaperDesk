@@ -1315,7 +1315,11 @@ dialog[open]:has(.zoteroModal){width:min(1320px,89vw);height:85vh;display:flex;f
 #paperMenu details button{padding-left:26px;color:var(--accent)}
 #paperMenu button:hover,#paperMenu summary:hover{background:var(--soft)}
 
-dialog:has(#backupView){width:min(820px,90vw)}
+dialog:has(#backupView),dialog:has(#healthView){width:min(820px,90vw)}
+dialog .row:has([data-do="health"]){flex-wrap:wrap}
+#backupView .row select{width:auto;max-width:100%;margin:0}
+#healthRows,#planStatus{overflow-wrap:anywhere}
+#shelf .row:has([data-page]){justify-content:center;margin:12px 0}
 #backupView .row{gap:10px;margin:12px 0;flex-wrap:wrap}
 #backupView small,#backupNotice{overflow-wrap:anywhere}
 #history{max-height:29vh;overflow:auto}

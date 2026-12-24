@@ -31,12 +31,11 @@ function openDatabase(lib) {
     "CREATE TABLE IF NOT EXISTS paper_versions(paper_id TEXT PRIMARY KEY,group_id TEXT NOT NULL,previous_id TEXT NOT NULL,number INTEGER NOT NULL)",
   );
   function load() {
-    const docs = Object.fromEntries(
-      db
-        .prepare("SELECT k,v FROM kv")
-        .all()
-        .map((r) => [r.k, JSON.parse(r.v)]),
-    );
+    function* records() {
+      for (const { k, v } of db.prepare("SELECT k,v FROM kv").iterate())
+        yield [k, JSON.parse(v)];
+    }
+    const docs = Object.fromEntries(records());
     const { prefs, jobs = [] } = docs;
     delete docs.prefs;
     delete docs.jobs;

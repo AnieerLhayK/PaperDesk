@@ -1,4 +1,4 @@
-const { backupLibrary } = require("./services/backup.cjs");
+const { backupLibrary, createBackupManager } = require("./services/backup.cjs");
 const { registerDeskHandlers } = require("./ipc/handlers.cjs");
 const { createLibrary } = require("./services/library.cjs");
 const { createTaskService } = require("./services/tasks.cjs");
@@ -198,6 +198,17 @@ async function open() {
     win.webContents.once("did-finish-load", () =>
       sync.check().catch((error) => console.warn("Zotero", error.message)),
     );
+  const manager = createBackupManager({
+    prefs,
+    save,
+    history: () => restore.history(backups),
+    write: (mode, automatic) =>
+      backupLibrary({ db, pdfDir, backups, mode, automatic }),
+    blocked: () => restoring || win.isDestroyed(),
+    notify: (message) => {
+      if (!win.isDestroyed()) win.webContents.send("storageError", message);
+    },
+  });
   registerDeskHandlers(registry, {
     sync,
     askVersion,
@@ -208,15 +219,27 @@ async function open() {
     win,
     lib,
     shell,
-    backup: (mode) => backupLibrary({ db, lib, pdfDir, backups, mode }),
-    backupOps: async ({ op, id, mode, token }) => {
+    backup: manager.run,
+    backupOps: async ({ op, id, mode, token, days, limit }) => {
       const ctx = { root, lib, docs, pdfDir, backups, prefs };
-      if (op === "history") return { items: restore.history(backups), backups };
+      if (op === "history")
+        return {
+          items: restore.history(backups),
+          backups,
+          plan: prefs.backupPlan,
+          warning: manager.warning,
+        };
+      if (op === "schedule") {
+        manager.configure({ days, limit });
+        await manager.tick();
+        return;
+      }
       if (op === "estimate")
         return require("./services/backup.cjs").estimate({ ...ctx, mode });
       if (op === "preview") return restore.prepareRestore({ ...ctx, id });
       if (op !== "restore") throw Error("无效的备份操作");
       if (
+        manager.busy ||
         sync.busy ||
         registry.busy() ||
         tasks.snapshot().searching ||
@@ -285,6 +308,10 @@ async function open() {
   await win.loadFile(path.join(appRoot, "src/renderer/index.html"));
   restore.finishRestore(swap);
   swap = undefined;
+  const timer = setInterval(manager.tick, 300000);
+  timer.unref();
+  app.once("before-quit", () => clearInterval(timer));
+  void manager.tick();
   tasks.pump();
 }
 function save(p, nextPrefs = prefs, extra) {

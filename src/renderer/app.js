@@ -164,15 +164,9 @@ function folderPaths(respectCollapse = false) {
     );
   return walk("");
 }
-function folderLine(k) {
+function folderLine(k, counts, parents) {
   const depth = k.split("/").length - 1,
-    items = state.list.filter(
-      (d) =>
-        !d.trash &&
-        (view !== 7 || d.hasNotes) &&
-        (d.category === k || d.category.startsWith(k + "/")),
-    ),
-    child = state.prefs.cats.some((c) => c.startsWith(k + "/"));
+    child = parents.has(k);
   return (
     '<div class="row" style="padding-left:' +
     depth * 13 +
@@ -195,7 +189,7 @@ function folderLine(k) {
     '<span class="clip">' +
     esc(k.split("/").pop()) +
     "</span><small>" +
-    items.length +
+    (counts.get(k) || 0) +
     "</small></button>" +
     btn("folder", "", "ellipsis", "more", k, "管理分类") +
     "</div>"
@@ -226,7 +220,18 @@ function sidebar() {
       view === 7 && !category ? "active" : "",
       7,
     );
-  $("folders").innerHTML = folderPaths(true).map(folderLine).join("");
+  const counts = new Map(),
+    parents = new Set();
+  for (const k of state.prefs.cats)
+    parents.add(k.substring(0, k.lastIndexOf("/")));
+  for (const d of state.list) {
+    if (d.trash || (view === 7 && !d.hasNotes)) continue;
+    for (let k = d.category; k; k = k.substring(0, k.lastIndexOf("/")))
+      counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  $("folders").innerHTML = folderPaths(true)
+    .map((k) => folderLine(k, counts, parents))
+    .join("");
   $("bottom").innerHTML =
     btn("view", "回收站", "trash-2", view === 6 ? "active" : "", 6) +
     btn("settings", "设置", "settings-2");
@@ -244,9 +249,8 @@ function notesShelf() {
         d.category === category ||
         d.category.startsWith(category + "/")),
   );
-  const paths = [...new Set(papers.map((d) => d.category))].sort((a, b) =>
-    a.localeCompare(b, "zh"),
-  );
+  const groups = Map.groupBy(papers, (d) => d.category);
+  const paths = [...groups.keys()].sort((a, b) => a.localeCompare(b, "zh"));
   $("shelf").innerHTML =
     '<div><div class="titleRow row"><h1>论文笔记</h1><small>' +
     esc(category || papers.length + " 篇") +
@@ -258,8 +262,8 @@ function notesShelf() {
               '<section class="notesGroup"><h2>' +
               esc(path) +
               "</h2>" +
-              papers
-                .filter((d) => d.category === path)
+              groups
+                .get(path)
                 .map(
                   (d) =>
                     '<button class="hit" data-do="fullNote" data-v="' +
@@ -483,7 +487,23 @@ function editTags(paper) {
     }
   };
 }
+let shelfPage = 0,
+  pageKey;
+const pageSize = 100;
 function shelf() {
+  const key = JSON.stringify([
+    view,
+    category,
+    q,
+    sort,
+    tagFilter,
+    zoteroFilter,
+  ]);
+  if (pageKey !== key) {
+    pageKey = key;
+    shelfPage = 0;
+    $("shelf").scrollTop = 0;
+  }
   if (view === 7) return notesShelf();
   const list = state.list
     .filter(
@@ -553,6 +573,22 @@ function shelf() {
         .join("") +
       "</select>";
   body += "</div>";
+  const pages = Math.ceil(list.length / pageSize);
+  shelfPage = Math.max(0, Math.min(pages - 1, shelfPage));
+  const jobsById = Map.groupBy(state.jobs, (j) => j.id);
+  const pager =
+    pages > 1
+      ? '<div class="row"><button class="border" data-page="-1" ' +
+        (!shelfPage ? "disabled" : "") +
+        ">上一页</button><span>第 " +
+        (shelfPage + 1) +
+        " / " +
+        pages +
+        ' 页</span><button class="border" data-page="1" ' +
+        (shelfPage === pages - 1 ? "disabled" : "") +
+        ">下一页</button></div>"
+      : "";
+  body += pager;
   const resume = list
     .filter((d) => d.status === 1)
     .sort((a, b) => b.visited - a.visited)
@@ -592,8 +628,9 @@ function shelf() {
     body +=
       '<div class="table"><div class="item top"><div>论文标题</div><div>研究方向</div><div>标签</div><div>年份</div><div>阅读状态</div></div>' +
       list
+        .slice(shelfPage * pageSize, (shelfPage + 1) * pageSize)
         .map((d) => {
-          let jobs = state.jobs.filter((j) => j.id === d.id);
+          const jobs = jobsById.get(d.id) || [];
           let inf = d.scan
             ? "无文字层"
             : jobs.some((j) => j.error)
@@ -646,7 +683,14 @@ function shelf() {
         })
         .join("") +
       "</div>";
-  $("shelf").innerHTML = body;
+  $("shelf").innerHTML = body + pager;
+  for (const button of $("shelf").querySelectorAll("[data-page]"))
+    button.onclick = () => {
+      shelfPage += Number(button.dataset.page);
+      $("shelf").scrollTop = 0;
+      shelf();
+      icons();
+    };
   if ($("sort"))
     $("sort").onchange = (e) => {
       sort = e.target.value;
@@ -693,9 +737,12 @@ document.addEventListener("change", (e) => {
     icons();
   }
 });
+let searchTimer;
 $("query").oninput = (e) => {
   q = e.target.value.trim();
-  load();
+  clearTimeout(searchTimer);
+  refresh++;
+  searchTimer = setTimeout(() => load(), q ? 160 : 0);
 };
 function prefs(a) {
   return call("prefs", a);
@@ -842,6 +889,7 @@ async function find(ai) {
     el.textContent = e.message;
   }
 }
+import { fileHealth } from "./health.js";
 import { mountBackups } from "./backups.js";
 const backupPanel = mountBackups({ $, esc, call, show, flash });
 function settings() {
@@ -867,6 +915,7 @@ function settings() {
       esc(state.lib) +
       '</p><div class="row">' +
       btn("reveal", "打开目录", "folder-open", "border") +
+      btn("health", "文件健康检查", "file-check", "border") +
       btn("backup", "备份与恢复", "archive", "border") +
       btn("bib", "导出 BibTeX", "", "border") +
       "</div></div>",
@@ -2207,6 +2256,8 @@ async function action(k, v) {
     case "reveal":
     case "bib":
       return call(k);
+    case "health":
+      return fileHealth({ $, esc, show, call });
     case "backup":
       return backupPanel();
     case "add":

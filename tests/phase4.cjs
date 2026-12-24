@@ -357,12 +357,18 @@ test(
       testLaunchOptions,
     } = require("./helpers/stage-app.cjs");
     const { _electron } = require("playwright-core");
-    const { dir } = stageTestApp(path.resolve(__dirname, ".."), "restore-ui-");
+    const { dir, dataDir } = stageTestApp(
+      path.resolve(__dirname, ".."),
+      "restore-ui-",
+    );
     let app, w;
     async function launch() {
       app = await _electron.launch(testLaunchOptions(dir));
       w = await app.firstWindow();
-      await w.waitForFunction(() => !!window.desk);
+      await w.waitForFunction(
+        () => !!window.desk && document.readyState === "complete",
+      );
+      await w.waitForSelector('[data-do="settings"]');
       await app.evaluate(({ dialog }) => {
         dialog.showMessageBox = async () => ({ response: 1 });
       });
@@ -428,6 +434,10 @@ test(
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({ filePaths: [file] });
     }, moved);
+    assert(!fs.existsSync(path.join(dataDir, ".restore-pending.json")));
+    assert(
+      fs.readdirSync(dataDir).some((x) => x.startsWith("Library.before-")),
+    );
     await call("locatePdf", { id });
     assert.deepEqual(
       Buffer.from(await call("pdf", { id })),
@@ -449,4 +459,82 @@ test("backup refuses insufficient space and never publishes a partial directory"
     /空间/,
   );
   assert.deepEqual(fs.readdirSync(backups), []);
+});
+
+test("health verifies every source, skips trash and preserves both content and records", async (t) => {
+  const f = await fixture(t);
+  const { checkFiles } = require("../src/main/services/sources.cjs");
+  const { paper } = await f.add({ copy: true });
+  const original = fs.readFileSync(f.file);
+  const absent = path.join(f.root, "absent.pdf");
+  const docs = {
+    one: { ...paper, sources: [f.file, absent] },
+    trash: { ...paper, trash: true },
+  };
+  const before = JSON.stringify(docs);
+  let report = await checkFiles(docs, f.pdfDir);
+  assert.equal(report.total, 1);
+  assert.equal(report.unavailable, 0);
+  assert.equal(report.results[0].valid.length, 2);
+  assert.equal(report.results[0].issues[0].reason, "文件缺失");
+  assert.equal(JSON.stringify(docs), before);
+  assert.deepEqual(fs.readFileSync(f.file), original);
+  await f.pdf("Changed");
+  docs.one.owned = false;
+  report = await checkFiles(docs, f.pdfDir);
+  assert.equal(report.unavailable, 1);
+  assert.equal(report.results[0].issues[0].reason, "内容变化");
+});
+test("automatic backups serialize writes, respect interval and stop at cap without pruning", async () => {
+  const { createBackupManager } = require("../src/main/services/backup.cjs");
+  const prefs = {},
+    snapshots = [{ mode: "standard" }],
+    notices = [];
+  let time = 1000000000,
+    blocked = false,
+    fail = false;
+  const manager = createBackupManager({
+    prefs,
+    save() {},
+    history: () => snapshots,
+    now: () => time,
+    blocked: () => blocked,
+    notify: (x) => notices.push(x),
+    write: async (mode, automatic) => {
+      if (fail) throw Error("disk");
+      assert.equal(mode, "light");
+      assert.equal(automatic, true);
+      snapshots.push({ automatic: time });
+    },
+  });
+  await manager.tick();
+  assert.equal(snapshots.length, 1);
+  assert.throws(() => manager.configure({ days: 2, limit: 7 }));
+  manager.configure({ days: 1, limit: 7 });
+  blocked = true;
+  await manager.tick();
+  assert.equal(snapshots.length, 1);
+  blocked = false;
+  const first = manager.tick();
+  await assert.rejects(manager.run("standard"), /进行中/);
+  await first;
+  await manager.tick();
+  assert.equal(snapshots.length, 2);
+  fail = true;
+  time += 86400000;
+  await manager.tick();
+  assert.match(manager.warning, /disk/);
+  fail = false;
+  await manager.tick();
+  assert.equal(snapshots.length, 2);
+  time += 3600000;
+  await manager.tick();
+  assert.equal(snapshots.length, 3);
+  for (let i = 0; i < 6; i++) {
+    time += 86400000;
+    await manager.tick();
+  }
+  assert.equal(snapshots.length, 8);
+  assert.match(notices.at(-1), /上限/);
+  assert.equal(snapshots[0].mode, "standard");
 });

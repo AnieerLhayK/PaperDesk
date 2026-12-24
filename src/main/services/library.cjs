@@ -120,6 +120,9 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     );
   }
   function list(q = "") {
+    const needle = q.toLowerCase();
+    const matches = (text) =>
+      text != null && String(text).toLowerCase().includes(needle);
     return Object.values(docs)
       .filter(
         (p) =>
@@ -137,9 +140,9 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
             p.doi,
             p.summary,
             p.notes,
-            ...p.pages,
-            ...Object.values(p.translations),
-          ].some((s) => s?.toLowerCase().includes(q.toLowerCase())),
+          ].some(matches) ||
+          p.pages.some(matches) ||
+          Object.values(p.translations).some(matches),
       )
       .map(
         ({
@@ -257,10 +260,13 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
       .join("\n\n");
   }
   for (const paper of Object.values(docs)) {
-    const marks = cleanMarks(paper.marks);
-    if (JSON.stringify(marks) !== JSON.stringify(paper.marks)) {
-      paper.marks = marks;
-      db.set(paper.id, paper);
+    paper.marks ??= [];
+    if (paper.marks.length) {
+      const marks = cleanMarks(paper.marks);
+      if (JSON.stringify(marks) !== JSON.stringify(paper.marks)) {
+        paper.marks = marks;
+        db.set(paper.id, paper);
+      }
     }
     syncReading(paper);
   }

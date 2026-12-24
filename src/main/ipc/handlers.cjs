@@ -22,9 +22,11 @@ function libraryHandlers({
   win,
   lib,
   shell,
+  pdfDir,
   backup: runBackup,
   backupOps,
 }) {
+  let checking;
   return {
     async info(a) {
       const p = docs[a.id];
@@ -41,6 +43,14 @@ function libraryHandlers({
     },
     async reveal() {
       return shell.openPath(lib);
+    },
+    async fileHealth() {
+      checking ??= require("../services/sources.cjs")
+        .checkFiles(docs, pdfDir)
+        .finally(() => {
+          checking = undefined;
+        });
+      return checking;
     },
     async backups(a) {
       return backupOps(a);

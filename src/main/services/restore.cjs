@@ -14,8 +14,16 @@ function history(backups) {
         const folder = safe(path.join(backups, id), true);
         const file = path.join(folder, "manifest.json");
         if (!fs.existsSync(file)) return { id, mode: "legacy" };
-        const { mode, count, bytes } = JSON.parse(fs.readFileSync(safe(file)));
-        return { id, mode, count, bytes };
+        const { mode, count, bytes, automatic } = JSON.parse(
+          fs.readFileSync(safe(file)),
+        );
+        return {
+          id,
+          mode,
+          count,
+          bytes,
+          ...(Number.isSafeInteger(automatic) ? { automatic } : {}),
+        };
       } catch {
         return { id, mode: "invalid" };
       }
@@ -139,6 +147,7 @@ async function prepareRestore({
           );
         prefs.paused = true;
         prefs.syncPaused = true;
+        delete prefs.backupPlan;
         if (localPrefs?.zoteroDir) prefs.zoteroDir = localPrefs.zoteroDir;
         else delete prefs.zoteroDir;
         for (const job of state.jobs)

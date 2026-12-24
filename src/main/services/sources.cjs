@@ -12,7 +12,7 @@ function inside(dir, file) {
     !path.isAbsolute(rel) && rel !== ".." && !rel.startsWith(".." + path.sep)
   );
 }
-async function readSource(file) {
+async function checkedPath(file) {
   if (
     !path.isAbsolute(file) ||
     !file.toLowerCase().endsWith(".pdf") ||
@@ -21,14 +21,61 @@ async function readSource(file) {
     throw Error("无效 PDF 路径");
   const real = await fs.promises.realpath(file);
   if (path.relative(file, real) !== "") throw Error("不支持链接路径");
-  const data = await fs.promises.readFile(file);
+  return real;
+}
+async function readSource(file) {
+  const real = await checkedPath(file);
+  const data = await fs.promises.readFile(real);
   return { data, id: hash(data), file: real };
 }
-async function resolvePdf(p, dir) {
-  const files = [
+function candidates(p, dir) {
+  return [
     ...(p.owned !== false ? [ownedPath(dir, p.id)] : []),
     ...(p.sources || []),
   ];
+}
+async function hashFile(file) {
+  const digest = createHash("sha256");
+  for await (const chunk of fs.createReadStream(file, {
+    highWaterMark: 256 * 1024,
+  }))
+    digest.update(chunk);
+  return digest.digest("hex");
+}
+async function pdfContentId(file) {
+  return hashFile(await checkedPath(file));
+}
+async function checkFiles(docs, dir) {
+  const results = [],
+    hashes = new Map();
+  let total = 0,
+    unavailable = 0;
+  for (const p of Object.values(docs)) {
+    if (p.trash) continue;
+    total++;
+    const issues = [],
+      valid = [];
+    for (const file of new Set(candidates(p, dir))) {
+      try {
+        const real = await checkedPath(file);
+        if (!hashes.has(real)) hashes.set(real, await hashFile(real));
+        if (hashes.get(real) === p.id) valid.push(real);
+        else issues.push({ file, reason: "内容变化" });
+      } catch (err) {
+        issues.push({
+          file,
+          reason: err.code === "ENOENT" ? "文件缺失" : "路径不可用",
+        });
+      }
+    }
+    if (!valid.length) unavailable++;
+    if (!valid.length || issues.length || valid.length > 1)
+      results.push({ id: p.id, title: p.title, valid, issues });
+  }
+  return { total, unavailable, results };
+}
+async function resolvePdf(p, dir) {
+  const files = candidates(p, dir);
   let changed = false;
   for (const file of files) {
     try {
@@ -54,4 +101,14 @@ async function publish(dir, src) {
     await fs.promises.rm(tmp, { force: true });
   }
 }
-module.exports = { readSource, resolvePdf, ownedPath, publish, inside, hash };
+module.exports = {
+  checkFiles,
+  hashFile,
+  pdfContentId,
+  readSource,
+  resolvePdf,
+  ownedPath,
+  publish,
+  inside,
+  hash,
+};
