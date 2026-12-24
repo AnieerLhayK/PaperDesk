@@ -5,6 +5,15 @@ function openDatabase(lib) {
   db.exec(
     "PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL)",
   );
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='paper_sources'").get()) {
+   if(db.prepare("SELECT 1 FROM kv LIMIT 1").get()){
+    const upgrade=require("node:fs").mkdtempSync(path.join(lib,"pre-sources-"));
+    backup(upgrade);
+    const check=new DatabaseSync(path.join(upgrade,"paperdesk.db"),{readOnly:true});
+    try{if(check.prepare("PRAGMA quick_check").get().quick_check!=="ok")throw Error("升级快照校验失败");}finally{check.close()}
+   }
+   db.exec("CREATE TABLE paper_sources(paper_id TEXT PRIMARY KEY, paths TEXT NOT NULL)");
+  }
   function load() {
     const docs = Object.fromEntries(
       db
@@ -15,9 +24,17 @@ function openDatabase(lib) {
     const { prefs, jobs = [] } = docs;
     delete docs.prefs;
     delete docs.jobs;
+    for(const row of db.prepare("SELECT * FROM paper_sources").all()){
+      if(docs[row.paper_id]) docs[row.paper_id].sources=JSON.parse(row.paths);
+    }
     return { docs, prefs, jobs };
   }
   function set(k, v) {
+    if(Array.isArray(v?.sources)&&k===v.id){
+     const {sources,...rest}=v;
+     db.prepare("INSERT OR REPLACE INTO paper_sources VALUES(?,?)").run(k,JSON.stringify(sources));
+     v=rest;
+    }
     db.prepare("INSERT OR REPLACE INTO kv VALUES(?,?)").run(
       k,
       JSON.stringify(v),

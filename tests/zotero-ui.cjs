@@ -252,6 +252,10 @@ async function run() {
       await w.locator(".item[data-id]").innerText(),
       /Study <img src=x onerror=1> & "quotes"/,
     );
+    assert.ok(await w.evaluate(async () => {
+      const id = (await desk.call("state")).list[0].id;
+      return (await desk.call("pdf", { id })).length > 0;
+    }));
     const db = new DatabaseSync(file, { readOnly: true });
     try {
       const rows = db.prepare("SELECT * FROM connector_links").all();
@@ -267,7 +271,8 @@ async function run() {
       assert.equal(paper.local, true);
       assert.deepEqual(get("jobs"), []);
       assert.ok(
-        fs.existsSync(path.join(libDir, "originals", paper.id + ".pdf")),
+        !fs.existsSync(path.join(libDir, "originals", paper.id + ".pdf")),
+        "引用导入不应复制原件",
       );
     } finally {
       db.close();

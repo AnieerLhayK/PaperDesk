@@ -1,6 +1,4 @@
-const fs = require("fs"),
-  path = require("path"),
-  crypto = require("crypto");
+const path=require("node:path");
 const {
   getProfile,
   classifyPaper,
@@ -30,8 +28,7 @@ function layout(items) {
 }
 async function read(file, dir, options = {}) {
   const pdf = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const data = await fs.promises.readFile(file),
-    id = crypto.createHash("sha256").update(data).digest("hex");
+  const {data,id}=options.source || await require("./sources.cjs").readSource(file);
   const resources =
     path.dirname(require.resolve("pdfjs-dist/package.json")) + path.sep;
   const doc = await pdf.getDocument({
@@ -133,15 +130,10 @@ async function read(file, dir, options = {}) {
       marks: [],
       pages,
     };
-    const target = path.join(dir, id + ".pdf");
-    if (!fs.existsSync(target)) {
-      const tmp = target + ".partial";
-      await fs.promises.writeFile(tmp, data);
-      await fs.promises.rename(tmp, target);
-    }
     return p;
   } finally {
     await doc.destroy();
   }
 }
+read.source = require("./sources.cjs").readSource;
 module.exports = { read, base: getProfile("default").base };

@@ -930,7 +930,7 @@ function confirmFiles(arr) {
     '<p class="clip">' +
       esc(files[0].split("\\").pop()) +
       (files.length > 1 ? " 等 " + files.length + " 个文件" : "") +
-      '</p><label><input id="read" type="checkbox"> 这些论文已经读过</label><label><input id="local" type="checkbox"> 仅本地保存，不发送给 AI</label><div class="block"><small>使用当前全局模型处理正文，自动分类、生成摘要' +
+      '</p><label><input id="copyPdf" type="checkbox"> 复制到文献库（默认引用，移动原件可能导致失效）</label><label><input id="read" type="checkbox"> 这些论文已经读过</label><label><input id="local" type="checkbox"> 仅本地保存，不发送给 AI</label><div class="block"><small>使用当前全局模型处理正文，自动分类、生成摘要' +
       (state.prefs.auto ? "、翻译英文论文" : "") +
       '，消耗套餐额度。原始文件保持不变，重复文件自动跳过。</small></div><div class="row actions">' +
       btn("close", "取消") +
@@ -941,6 +941,7 @@ function confirmFiles(arr) {
 async function importAll() {
   if (importing) return;
   const read = $("read").checked,
+    copy = $("copyPdf").checked,
     local = $("local").checked,
     arr = [...files];
   close();
@@ -952,7 +953,7 @@ async function importAll() {
     for (let [i, file] of arr.entries()) {
       flash("正在导入 " + (i + 1) + " / " + arr.length);
       try {
-        const r = await call("import", { file, read, local });
+        const r = await call("import", { file, read, local, copy });
         if (r === "成功") count++;
         else issues.push(file.split("\\").pop() + " · " + r);
       } catch (e) {
@@ -1207,7 +1208,10 @@ async function open(id) {
     pdf = doc;
     render();
   } catch (e) {
-    $("paper").textContent = "原文无法打开。" + e.message;
+    if(p?.id!==id)return;
+    $("paper").innerHTML = esc("原文无法打开。" + e.message)+btn("locatePdf","重新定位","","border",id);
+    if(Object.keys(p.translations).length) $("paper").innerHTML+=Object.entries(p.translations).map(([page,text])=>"<h3>第 "+esc(page)+" 页</h3>"+md(text)).join("");
+
   }
 }
 function topbar() {
@@ -2238,6 +2242,9 @@ async function action(k, v) {
       await change({ trash: k === "trash" });
       if (p) await action("back");
       break;
+    case "locatePdf":
+      if(await call("locatePdf",{id:v}))return open(v);
+      return;
     case "read":
       return open(v);
     case "back":

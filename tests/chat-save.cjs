@@ -163,7 +163,7 @@ function mockServer() {
     await w.evaluate(async (file) => {
       await desk.call("drop", { files: [file] });
       await desk.call("prefs", { consent: true });
-      await desk.call("import", { file });
+      await desk.call("import", { file, copy:true });
     }, f);
     await until(async () => {
       const s = await desk.call("state");

@@ -146,6 +146,7 @@ async function open() {
         docs,
         readPaper: papers.read,
         folders: library.folders,
+        rollback: tasks.rollbackImport,
         schedule: tasks.schedule,
         save,
         pump: tasks.pump,

@@ -19,9 +19,7 @@ function mirror(lib, p, part) {
       path.join(dir, name + ".md"),
       "# " +
         p.title +
-        "\n\n[查看原始 PDF](../../originals/" +
-        p.id +
-        ".pdf)\n\n" +
+        "\n\n" + (p.owned===false ? "请在 PaperDesk 中打开已校验的外部原文" : "[查看原始 PDF](../../originals/"+p.id+".pdf)") + "\n\n" +
         body +
         "\n",
     );

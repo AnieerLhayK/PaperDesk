@@ -89,6 +89,7 @@ function createZoteroConnector({
     sourceId: expectedSourceId,
     selections,
     attachmentKeys,
+    copy = false,
     local = true,
     read = false,
   } = {}) {
@@ -182,6 +183,7 @@ function createZoteroConnector({
         const res = await importPdf({
           file: norm.filePath,
           read: !!read,
+          copy: copy===true,
           local: !!local,
           initialMeta: {
             title: norm.title,

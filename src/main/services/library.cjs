@@ -97,7 +97,7 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
     if ("expected" in a && (p.notes || "") !== a.expected)
       throw Error("笔记已更新，请重新打开后再编辑");
     if (typeof a.notes === "string") revision.notes = a.notes;
-    db.set(p.id, revision);
+    save(revision);
     Object.assign(p, revision);
     return syncReading(p, "标注");
   }
@@ -141,6 +141,7 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
       )
       .map(
         ({
+          sources,
           pages,
           translations,
           chat,

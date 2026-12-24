@@ -53,13 +53,27 @@ function libraryHandlers({
   };
 }
 
-function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading }) {
+const {resolvePdf}=require("../services/sources.cjs");
+function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading, dialog, win, save }) {
   return {
+    async locatePdf({id}){
+     const p=docs[id];
+     if(!p||p.id!==id)throw Error("未找到论文");
+     const choice=await dialog.showOpenDialog(win,{properties:["openFile"],filters:[{name:"PDF",extensions:["pdf"]}]});
+     if(choice.canceled)return false;
+     const {readSource,inside}=require("../services/sources.cjs");
+     const src=await readSource(choice.filePaths[0]);
+     if(src.id!==id||inside(lib,src.file))throw Error("请选择内容一致的外部 PDF");
+     const sources=[...new Set([src.file,...(p.sources||[])])];
+     save({...p,sources});
+     p.sources=sources;
+     return true;
+    },
     async figures({ id }) {
       if (!Object.hasOwn(docs, id) || !/^[a-f0-9]{64}$/.test(id))
         throw Error("未找到论文");
       return require("../services/figures.cjs").extract(
-        path.join(pdfDir, id + ".pdf"),
+        (await resolvePdf(docs[id],pdfDir)).file,
       );
     },
     async copyFigure({ data }) {
@@ -76,7 +90,7 @@ function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading }) {
     },
     async pdf(a) {
       const p = docs[a.id];
-      if (p) return fs.promises.readFile(path.join(pdfDir, p.id + ".pdf"));
+      if (p) return (await resolvePdf(p,pdfDir)).data;
     },
     async highlight(a) {
       const p = docs[a.id];
@@ -129,11 +143,13 @@ function importHandlers({
     async import(a) {
       if (!permitted.has(a.file)) throw Error("请重新选择文件");
       return importPdfFile({
+        copy: a.copy === true,
         file: a.file,
         pdfDir,
         docs,
         readPaper,
         folders: library.folders,
+        rollback: tasks.rollbackImport,
         schedule: tasks.schedule,
         save,
         pump: tasks.pump,

@@ -24,6 +24,7 @@ export function mountZotero({
     sourceId: null,
     query: "",
     selected: new Set(),
+    copy: false,
     local: true,
     busy: false,
     summary: "",
@@ -141,6 +142,7 @@ export function mountZotero({
         ${state.error ? `<div class="zoteroErr" role="alert">${esc(state.error)}</div>` : ""}
         <div class="row zoteroFoot">
           <label class="row zoteroLocal">
+            <input type="checkbox" id="zoteroCopy"${state.copy?" checked":""}/>复制到文献库（默认引用）</label><label>
             <input type="checkbox" id="zoteroLocalOnly"${state.local ? " checked" : ""}${state.busy ? " disabled" : ""} />
             <span>仅本地保存（暂不自动跑 AI 摘要与翻译）</span>
           </label>
@@ -202,6 +204,8 @@ export function mountZotero({
         render();
       };
     }
+    const copyBox=m.querySelector("#zoteroCopy");
+    if(copyBox)copyBox.onchange=()=>state.copy=copyBox.checked;
     const localBox = m.querySelector("#zoteroLocalOnly");
     if (localBox) {
       localBox.onchange = (e) => {
@@ -221,6 +225,7 @@ export function mountZotero({
           const request = call("zotero.import", {
             sourceId: preview.sourceId,
             selections,
+            ...(state.copy ? {copy:true} : {}),
             local: state.local,
             read: false,
           });
@@ -315,6 +320,7 @@ export function mountZotero({
     state.status = state.preview = state.sourceId = null;
     state.selected.clear();
     state.importing = false;
+    state.copy = false;
     state.local = true;
     return reload();
   }
