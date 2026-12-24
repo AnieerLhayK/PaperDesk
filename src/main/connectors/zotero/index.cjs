@@ -89,6 +89,7 @@ function createZoteroConnector({
     sourceId: expectedSourceId,
     selections,
     attachmentKeys,
+    background=false,
     copy = false,
     local = true,
     read = false,
@@ -180,8 +181,17 @@ function createZoteroConnector({
         continue;
       }
       try {
+        if(computeSourceId(activeDir())!==sourceId)throw Error("Zotero 目录已变更");
+        const prev=linkStore.getLink({connector:"zotero",sourceId,libraryId:norm.libraryId,attachmentKey:key});
+        const linkPaper=(paper)=>linkStore.upsertLink({
+          connector:"zotero",sourceId,libraryId:norm.libraryId,attachmentKey:key,itemKey:norm.itemKey,paperId:paper.id,
+          metadata:prev?.paperId===paper.id?prev.metadata:{title:norm.title,author:norm.author,year:norm.year,doi:norm.doi,venue:norm.venue,collections:norm.collections,tags:norm.tags,sourceVersion:norm.sourceVersion}
+        });
         const res = await importPdf({
-          previousId: linkStore.getLink({connector:"zotero",sourceId,libraryId:norm.libraryId,attachmentKey:key})?.paperId,
+          previousId:prev?.paperId,linkPaper,
+          stillActive:()=>computeSourceId(activeDir())===sourceId,
+          ...(background?{askVersion:null}:{}),
+          originTags:norm.tags,originCats:norm.collections.map(c=>c.path),
           file: norm.filePath,
           read: !!read,
           copy: copy===true,
@@ -206,24 +216,7 @@ function createZoteroConnector({
           });
           continue;
         }
-        linkStore.upsertLink({
-          connector: "zotero",
-          sourceId,
-          libraryId: norm.libraryId,
-          attachmentKey: norm.attachmentKey,
-          itemKey: norm.itemKey,
-          paperId: res.paper.id,
-          metadata: {
-            title: norm.title,
-            author: norm.author,
-            year: norm.year,
-            doi: norm.doi,
-            venue: norm.venue,
-            collections: norm.collections,
-            tags: norm.tags,
-            sourceVersion: norm.sourceVersion,
-          },
-        });
+        if(!res.linked)linkPaper(res.paper);
         if (res.status === "成功") {
           imported++;
           results.push({

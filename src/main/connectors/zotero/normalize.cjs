@@ -54,7 +54,7 @@ function normalizeZoteroRecord(zoteroDir, record, catFn = normalizeCategory) {
   const seenCols = new Map();
   for (const col of record.collections || []) {
     if (col?.key && col?.path && !seenCols.has(col.key)) {
-      seenCols.set(col.key, { key: String(col.key), path: String(col.path) });
+      seenCols.set(col.key, { key: String(col.key), path: String(col.path), ancestors: col.ancestors||[col.key] });
     }
   }
   const collections = [...seenCols.values()].sort((a, b) =>

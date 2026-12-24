@@ -352,3 +352,28 @@ test("Zotero probe, preview, import, dedup, byte-change preservation, and backup
     db.close();
   }
 });
+
+test("Zotero scope starts with a preview baseline and imports only newly enabled collections",async t=>{
+ const root=fs.mkdtempSync(path.join(__dirname,"sync-"));
+ const dir=path.join(root,"source");
+ createFakeZoteroFixture(dir);
+ const db=openDatabase(root);
+ t.after(()=>{db.close();fs.rmSync(root,{recursive:true,force:true})});
+ const linkStore=createConnectorLinks(db),docs={},prefs={};
+ const {computeSourceId:sourceId}=require("../src/main/connectors/zotero/index.cjs");
+ const save=(p,unused,extra)=>db.save(p?[p]:[],[],prefs,extra);
+ const pdfDir=path.join(root,"originals");fs.mkdirSync(pdfDir);
+ const zotero=createZoteroConnector({getDir:()=>dir,docs,linkStore,cat:x=>x,
+ importPdf:opts=>importPdfWithResult({...opts,pdfDir,docs,readPaper:fakeReadPaper,folders(){},save,pump(){}})});
+ const sync=require("../src/main/connectors/zotero/sync.cjs").createSync({zotero,linkStore,docs,prefs,save,sourceId});
+ const rules={include:["1:COL1"],exclude:[]};
+ await sync.check({rules,history:false});
+ await sync.check();
+ assert.equal(Object.keys(docs).length,0);
+ await sync.check({rules:{...rules,exclude:["1:COL2"]}});
+ await sync.check({rules,history:true});
+ assert.equal(Object.keys(docs).length,2);
+ await sync.check();
+ assert.equal(Object.keys(docs).length,2);
+ assert.ok(Object.values(docs).every(p=>p.local&&p.zoteroTags.includes("llm")));
+});

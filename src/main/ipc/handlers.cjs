@@ -244,9 +244,10 @@ function sessionHandlers({ library, prefs, lib, tasks, save }, session) {
     },
   };
 }
-function connectorHandlers({ connectors, zotero, dialog, win, prefs, save }) {
+function connectorHandlers({ sync, connectors, zotero, dialog, win, prefs, save }) {
   return {
     "connectors.list": async () => connectors.list(),
+    "zotero.sync": async (a)=>sync.check(a),
     "zotero.status": async () => zotero.status(),
     "zotero.chooseDir": async () => {
       const sel = await dialog.showOpenDialog(win, {

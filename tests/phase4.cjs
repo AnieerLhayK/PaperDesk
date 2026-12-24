@@ -42,3 +42,13 @@ test("replacement requires confirmation and never transfers old notes",async t=>
  assert.notEqual(next.notes,"keep");
  assert.equal(db.load().docs[paper.id].notes,"keep");
 });
+
+test("Zotero sync only changes untouched fields and respects nested exclusions",()=>{
+ const {mergeFields,covered}=require("../src/main/connectors/zotero/sync.cjs");
+ const r=mergeFields({year:"2024",title:"mine",category:"manual"},{year:"2024",title:"old"},{year:"2026",title:"new"});
+ assert.deepEqual(r.changes,{year:"2026"});
+ assert.deepEqual(r.conflicts,["title"]);
+ const rules={include:["1:A"],exclude:["1:B"]};
+ assert.ok(covered({libraryId:"1",collections:[{ancestors:["A","C"]}]},rules));
+ assert.ok(!covered({libraryId:"1",collections:[{ancestors:["A","B","D"]}]},rules));
+});

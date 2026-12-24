@@ -58,6 +58,7 @@ const statuses = ["未读", "在读", "已读"],
 let state,
   view = 0,
   category = "",
+  zoteroFilter="",
   tagFilter = "",
   q = "",
   sort = "added",
@@ -429,6 +430,7 @@ function tagsCell(paper) {
     '" data-v="' +
     esc(paper.id) +
     '">' +
+    (paper.zoteroTags||[]).map(tag=>btn("tagFilter",tag,"","paperTag sourceTag",tag,"Zotero 只读标签")).join("")+
     tags
       .map((tag) =>
         btn("tagFilter", tag, "", "paperTag", tag, "筛选标签 " + tag),
@@ -483,8 +485,9 @@ function shelf() {
     .filter(
       (d) =>
         visible(d) &&
+        (!zoteroFilter||d.zoteroCollections?.some(c=>c===zoteroFilter||c.startsWith(zoteroFilter+"/"))) &&
         (!tagFilter ||
-          (d.tags || []).some((tag) => tagKey(tag) === tagKey(tagFilter))) &&
+          [...(d.tags||[]),...(d.zoteroTags||[])].some((tag) => tagKey(tag) === tagKey(tagFilter))) &&
         (!category ||
           d.category === category ||
           d.category.startsWith(category + "/")),
@@ -500,6 +503,8 @@ function shelf() {
     "</h1><small>" +
     list.length +
     ' 篇</small><div class="space"></div>';
+  const zPaths=[...new Set(state.list.flatMap(x=>x.zoteroCollections||[]))].sort();
+  if(zPaths.length||zoteroFilter)body+='<select id="sourceCategory" aria-label="Zotero 来源分类" style="max-width:180px"><option value="">Zotero 全部分类</option>'+zPaths.map(c=>'<option '+(c===zoteroFilter?"selected":"")+'>'+esc(c)+'</option>').join("")+'</select>';
   if (tagFilter)
     body += btn("clearTag", tagFilter, "x", "paperTag", "", "清除标签筛选");
   if (list.length)
@@ -657,6 +662,7 @@ async function load(id) {
   icons();
 }
 desk.update((id) => load(id));
+document.addEventListener("change",e=>{if(e.target.id==="sourceCategory"){zoteroFilter=e.target.value;shelf();icons()}});
 $("query").oninput = (e) => {
   q = e.target.value.trim();
   load();
@@ -2118,7 +2124,7 @@ async function action(k, v) {
       return;
     case "view":
     case "filter":
-      tagFilter = "";
+      zoteroFilter=tagFilter = "";
       view = k === "view" ? +v : view === 7 ? 7 : 0;
       category = k === "filter" ? v : "";
       sort = view === 5 ? "visited" : "added";

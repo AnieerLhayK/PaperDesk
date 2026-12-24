@@ -158,7 +158,10 @@ async function open() {
       }),
   });
   connectors.register(zotero);
+  const sync=require("./connectors/zotero/sync.cjs").createSync({zotero,linkStore,docs,prefs,save,sourceId:require("./connectors/zotero/index.cjs").computeSourceId});
+  if(!test)win.webContents.once("did-finish-load",()=>sync.check().catch(error=>console.warn("Zotero",error.message)));
   registerDeskHandlers(registry, {
+    sync,
     askVersion,
     docs,
     library,
@@ -194,9 +197,9 @@ async function open() {
   win.loadFile(path.join(appRoot, "src/renderer/index.html"));
   tasks.pump();
 }
-function save(p, nextPrefs = prefs) {
+function save(p, nextPrefs = prefs,extra) {
   const changes = Array.isArray(p) ? p : p ? [p] : [];
-  db.save(changes, tasks.jobs, nextPrefs);
+  db.save(changes, tasks.jobs, nextPrefs,extra);
   if (win && !win.isDestroyed()) win.webContents.send("change", p?.id || "");
 }
 function syncReading(p, part) {

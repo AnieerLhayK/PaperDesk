@@ -6,6 +6,7 @@ function importPdfWithResult(options){
  return next;
 }
 async function runImport({
+  linkPaper,stillActive,originTags,originCats,
   confirmVersion, askVersion, previousId,
   copy=false, rollback,
   file,
@@ -38,17 +39,26 @@ async function runImport({
     item.versionGroup=previous.versionGroup||previous.id;
     item.versionNumber=1+Math.max(...Object.values(docs).filter(x=>(x.versionGroup||x.id)===item.versionGroup).map(x=>x.versionNumber||1));
   }
-  if(source && docs[item.id]&&!item.trash&&!item.sources?.includes(source.file)){
-   const sources=[...(item.sources||[]),source.file];
-   save({...item,sources});
-   item.sources=sources;
+  function origin(p){
+    if(!originTags)return {};
+    return {zoteroTags:[...new Set([...(p.zoteroTags||[]),...originTags])],zoteroCollections:[...new Set([...(p.zoteroCollections||[]),...originCats])]};
+  }
+  let linked=false;
+  function commit(p){
+    if(stillActive&&!stillActive())throw Error("Zotero 目录已变更");
+    save(p,undefined,()=>{if(linkPaper){linkPaper(p);linked=true}});
   }
   if (docs[item.id]) {
-    return {
-      status: docs[item.id].trash ? "已在回收站" : "重复",
-      paper: docs[item.id],
-    };
+    const p=docs[item.id];
+    if(!p.trash&&(linkPaper||source&&!p.sources?.includes(source.file))){
+      const next={...p,...origin(p)};
+      if(source)next.sources=[...new Set([...(p.sources||[]),source.file])];
+      commit(next);
+      Object.assign(p,next);
+    }
+    return {status:p.trash?"已在回收站":"重复",paper:p,linked};
   }
+  Object.assign(item,origin(item));
   if (initialMeta && typeof initialMeta === "object") {
     for (const key of ["title", "author", "year", "doi", "venue"]) {
       const value =
@@ -79,7 +89,7 @@ async function runImport({
   try{
     folders(item.category);
     if (!item.local) schedule(item);
-    save(item);
+    commit(item);
     docs[item.id] = item;
   }catch(err){
     rollback?.(item.id);
@@ -87,7 +97,7 @@ async function runImport({
     throw err;
   }
   pump();
-  return { status: "成功", paper: item };
+  return { status: "成功", paper: item,linked };
 }
 
 async function importPdfFile(options) {

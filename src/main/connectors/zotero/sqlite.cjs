@@ -244,6 +244,7 @@ function readZoteroSnapshot(dir) {
     const collectionsByItem = new Map();
     const tagsByItem = new Map();
 
+    const collectionTree=[];
     if (metaIds.size > 0) {
       const idList = [...metaIds];
       const chunkSize = 400;
@@ -275,6 +276,16 @@ function readZoteroSnapshot(dir) {
         return parts.join("/");
       }
 
+      for(const col of allCols.values()){
+        const ancestors=[],seen=new Set();
+        let cur=col;
+        while(cur&&!seen.has(cur.collectionID)&&cur.libraryID===col.libraryID){
+          seen.add(cur.collectionID);ancestors.unshift(cur.key);
+          cur=allCols.get(cur.parentCollectionID);
+        }
+        col.ancestors=ancestors;
+        collectionTree.push({key:col.key,libraryId:String(col.libraryID),path:buildCollectionPath(col.collectionID),ancestors});
+      }
       for (const chunk of chunks) {
         const placeholders = chunk.map(() => "?").join(",");
 
@@ -316,7 +327,7 @@ function readZoteroSnapshot(dir) {
           const fullPath = buildCollectionPath(col.collectionID);
           if (!fullPath) continue;
           if (!collectionsByItem.has(r.itemID)) collectionsByItem.set(r.itemID, []);
-          collectionsByItem.get(r.itemID).push({ key: col.key, path: fullPath });
+          collectionsByItem.get(r.itemID).push({ key: col.key, path: fullPath, ancestors:col.ancestors });
         }
 
         for (const r of db
@@ -339,6 +350,7 @@ function readZoteroSnapshot(dir) {
       schemaVersion,
       skippedHtmlCount: Number(counts?.skippedHtmlCount || 0),
       skippedOtherCount: Number(counts?.skippedOtherCount || 0),
+      collectionTree,
       records: attachments.map((row) => {
         const ownerId = row.parentItemId ?? row.attachmentItemId;
         const fields = fieldsByItem.get(ownerId) || {};

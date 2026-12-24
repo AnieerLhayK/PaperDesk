@@ -128,6 +128,8 @@ function createLibrary({ docs, prefs, db, save, syncReading }) {
             p.title,
             p.chinese,
             p.category,
+            p.zoteroTags?.join(" "),
+            p.zoteroCollections?.join(" "),
             p.tags.join(" "),
             p.author,
             p.year,

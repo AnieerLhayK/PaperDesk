@@ -49,12 +49,13 @@ function openDatabase(lib) {
       JSON.stringify(v),
     );
   }
-  function save(papers, jobs, prefs) {
+  function save(papers, jobs, prefs,extra) {
     db.exec("BEGIN");
     try {
       for (const paper of papers) set(paper.id, paper);
       set("jobs", jobs);
       set("prefs", prefs);
+      extra?.();
       db.exec("COMMIT");
     } catch (e) {
       db.exec("ROLLBACK");
