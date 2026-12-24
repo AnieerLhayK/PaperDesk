@@ -181,6 +181,7 @@ function createZoteroConnector({
       }
       try {
         const res = await importPdf({
+          previousId: linkStore.getLink({connector:"zotero",sourceId,libraryId:norm.libraryId,attachmentKey:key})?.paperId,
           file: norm.filePath,
           read: !!read,
           copy: copy===true,
@@ -194,14 +195,14 @@ function createZoteroConnector({
             category: norm.primaryCategory,
           },
         });
-        if (res.status === "已在回收站") {
+        if (["已在回收站","待确认版本","已取消版本"].includes(res.status)) {
           skipped++;
           results.push({
             attachmentKey: key,
             title: norm.title,
-            paperId: res.paper.id,
+            paperId: res.paper?.id,
             status: "skipped",
-            reason: "已在回收站",
+            reason: res.status,
           });
           continue;
         }

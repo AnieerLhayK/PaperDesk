@@ -14,6 +14,7 @@ function openDatabase(lib) {
    }
    db.exec("CREATE TABLE paper_sources(paper_id TEXT PRIMARY KEY, paths TEXT NOT NULL)");
   }
+  db.exec("CREATE TABLE IF NOT EXISTS paper_versions(paper_id TEXT PRIMARY KEY,group_id TEXT NOT NULL,previous_id TEXT NOT NULL,number INTEGER NOT NULL)");
   function load() {
     const docs = Object.fromEntries(
       db
@@ -27,9 +28,17 @@ function openDatabase(lib) {
     for(const row of db.prepare("SELECT * FROM paper_sources").all()){
       if(docs[row.paper_id]) docs[row.paper_id].sources=JSON.parse(row.paths);
     }
+    for(const row of db.prepare("SELECT * FROM paper_versions").all()){
+      if(docs[row.paper_id])Object.assign(docs[row.paper_id],{versionGroup:row.group_id,previousId:row.previous_id,versionNumber:row.number});
+    }
     return { docs, prefs, jobs };
   }
   function set(k, v) {
+    if(v?.previousId&&k===v.id){
+      const {versionGroup,previousId,versionNumber,...rest}=v;
+      db.prepare("INSERT OR REPLACE INTO paper_versions VALUES(?,?,?,?)").run(k,versionGroup,previousId,versionNumber);
+      v=rest;
+    }
     if(Array.isArray(v?.sources)&&k===v.id){
      const {sources,...rest}=v;
      db.prepare("INSERT OR REPLACE INTO paper_sources VALUES(?,?)").run(k,JSON.stringify(sources));

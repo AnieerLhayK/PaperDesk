@@ -1225,6 +1225,7 @@ function topbar() {
     esc(p.title) +
     "</strong>" +
     btn("star", "", "star", p.star ? "star" : "", p.id, "收藏") +
+    btn("versions","版本","","",p.id,"查看文献版本") +
     btn("edit", "", "ellipsis", "", p.id, "编辑论文") +
     btn(
       "status",
@@ -2242,6 +2243,21 @@ async function action(k, v) {
       await change({ trash: k === "trash" });
       if (p) await action("back");
       break;
+    case "versions": {
+      const {list}=await call("state");
+      const current=list.find(x=>x.id===v);
+      if(!current)return;
+      const group=current.versionGroup||v;
+      const versions=list.filter(x=>(x.versionGroup||x.id)===group&&!x.trash).sort((x,y)=>(y.versionNumber||1)-(x.versionNumber||1));
+      show("versions","文献版本",versions.map(x=>btn("switchVersion","V"+(x.versionNumber||1)+" · "+x.title+" · "+x.total+" 页"+(x.id===v?"（当前）":""),"","border",x.id)).join("<br>"));
+      return;
+    }
+    case "switchVersion":
+      close();
+      if(v===p?.id)return;
+      await action("back");
+      if(!p)return open(v);
+      return;
     case "locatePdf":
       if(await call("locatePdf",{id:v}))return open(v);
       return;

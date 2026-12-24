@@ -130,6 +130,10 @@ async function open() {
   const registry = createIpcRegistry();
   const linkStore = createConnectorLinks(db);
   const connectors = createConnectorRegistry();
+  async function askVersion(old,next){
+    const {response}=await dialog.showMessageBox(win,{type:"question",buttons:["取消","建立新版本"],cancelId:0,defaultId:0,message:"原 PDF 内容已变化",detail:old.title+"（"+old.total+" 页） → "+next.title+"（"+next.total+" 页）。旧版记录将保留。外部文件被覆盖后可能无法打开旧原文。"});
+    return response===1;
+  }
   const zotero = createZoteroConnector({
     getDir: () => prefs.zoteroDir,
     setDir: (dir) => {
@@ -141,6 +145,7 @@ async function open() {
     cat: library.cat,
     importPdf: (opts) =>
       importPdfWithResult({
+        askVersion,
         ...opts,
         pdfDir,
         docs,
@@ -154,6 +159,7 @@ async function open() {
   });
   connectors.register(zotero);
   registerDeskHandlers(registry, {
+    askVersion,
     docs,
     library,
     tasks,

@@ -112,6 +112,7 @@ function readingHandlers({ docs, library, lib, pdfDir, shell, syncReading, dialo
 }
 
 function importHandlers({
+  askVersion,
   docs,
   library,
   tasks,
@@ -143,6 +144,7 @@ function importHandlers({
     async import(a) {
       if (!permitted.has(a.file)) throw Error("请重新选择文件");
       return importPdfFile({
+        askVersion,
         copy: a.copy === true,
         file: a.file,
         pdfDir,
