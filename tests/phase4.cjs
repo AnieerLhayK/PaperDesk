@@ -8,7 +8,7 @@ async function fixture(t){
  const root=fs.mkdtempSync(path.join(__dirname,"version-")),lib=path.join(root,"Library"),pdfDir=path.join(lib,"originals"),file=path.join(root,"one.pdf");
  fs.mkdirSync(pdfDir,{recursive:true});
  const db=openDatabase(lib),docs={};
- t.after(()=>{db.close();fs.rmSync(root,{recursive:true,force:true})});
+ t.after(()=>{try{db.close()}catch{}fs.rmSync(root,{recursive:true,force:true})});
  async function pdf(name){
  const pdf=await PDFDocument.create();pdf.addPage().drawText(name);pdf.setTitle(name);
  fs.writeFileSync(file,await pdf.save());
@@ -81,4 +81,48 @@ test("selected paper exports citations and selective cleanup leaves notes intact
  assert.match(await f.run({op:"format",format:"bib"}),/An example/);
  await f.run({op:"clear",fields:["summary"]});
  assert.equal(f.paper.notes,"keep");assert.equal(f.paper.summary,"");
+});
+
+test("standard, light and full snapshots publish only the expected PDF originals",async t=>{
+ const f=await fixture(t);
+ const {backupLibrary}=require("../src/main/services/backup.cjs");
+ const ref=(await f.add()).paper;
+ const copy=path.join(f.root,"copy.pdf");
+ const original=fs.readFileSync(f.file);await f.pdf("Owned");fs.renameSync(f.file,copy);
+ const owned=(await f.add({file:copy,copy:true})).paper;
+ fs.writeFileSync(f.file,original);
+ const backups=path.join(f.root,"Backups");fs.mkdirSync(backups);
+ for(const [mode,expected] of [["standard",[owned.id]],["light",[]],["full",[owned.id,ref.id]]]){
+ const dest=await backupLibrary({...f,backups,mode});
+ assert.deepEqual(fs.readdirSync(path.join(dest,"originals")).sort(),expected.map(id=>id+".pdf").sort());
+ assert.equal(JSON.parse(fs.readFileSync(path.join(dest,"manifest.json"))).mode,mode);
+ }
+});
+
+test("restore verifies backup, warns on missing references and retains prior library",async t=>{
+ const f=await fixture(t),{backupLibrary}=require("../src/main/services/backup.cjs");
+ const {prepareRestore,activateRestore,finishRestore}=require("../src/main/services/restore.cjs");
+ const {paper}=await f.add();
+ const backups=path.join(f.root,"Backups");fs.mkdirSync(backups);
+ const id=path.basename(await backupLibrary({...f,backups}));
+ fs.unlinkSync(f.file);
+ const opts={...f,backups,id};
+ const preview=await prepareRestore(opts);
+ assert.equal(preview.missing.length,1);
+ const snap=path.join(backups,id,"paperdesk.db");
+ const original=fs.readFileSync(snap);
+ fs.appendFileSync(snap,"damage");
+ await assert.rejects(prepareRestore(opts),/校验/);
+ fs.writeFileSync(snap,original);
+ paper.notes="newer";f.save(paper);
+ await prepareRestore({...opts,stage:true,token:preview.token});
+ f.db.close();
+ const swap=activateRestore(f.root);
+ const restored=openDatabase(f.lib);
+ assert.equal(restored.load().prefs.paused,true);
+ assert.equal(restored.load().docs[paper.id].missing,true);
+ restored.close();
+ const prior=openDatabase(swap.old);
+ assert.equal(prior.load().docs[paper.id].notes,"newer");prior.close();
+ finishRestore(swap);
 });

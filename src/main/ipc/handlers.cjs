@@ -22,7 +22,7 @@ function libraryHandlers({
   win,
   lib,
   shell,
-  backup: runBackup,
+  backup: runBackup,backupOps,
 }) {
   return {
     async info(a) {
@@ -41,8 +41,9 @@ function libraryHandlers({
     async reveal() {
       return shell.openPath(lib);
     },
-    async backup() {
-      return runBackup();
+    async backups(a){return backupOps(a)},
+    async backup(a={}) {
+      return runBackup(a.mode);
     },
     async bib() {
       const file = await dialog.showSaveDialog(win, {
@@ -262,6 +263,7 @@ function connectorHandlers({ sync, connectors, zotero, dialog, win, prefs, save 
     },
     "zotero.preview": async (a={}) => {
       const report=a.refresh ? await sync.check():sync?.report;
+      if(a.refresh&&prefs.syncPaused){prefs.syncPaused=false;save()}
       const preview=zotero.preview();
       if(report?.sourceId===preview.sourceId)preview.report=report;
       preview.rules=prefs.zoteroScopes?.[preview.sourceId]||{include:[],exclude:[]};

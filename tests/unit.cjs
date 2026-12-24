@@ -187,7 +187,7 @@ test("desk handlers retain all original operation names", () => {
   );
   assert.deepEqual(
     names.sort(),
-    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf paperFiles locatePdf figures copyFigure choose drop import paperTags edit folder prefs auth start task reveal backup bib connectors.list zotero.status zotero.sync zotero.chooseDir zotero.preview zotero.import"
+    "priorityPage stopFind findPaper highlight annotations readingFiles models discoverModels configureApi pickModel state info pdf paperFiles locatePdf figures copyFigure choose drop import paperTags edit folder prefs auth start task reveal backup backups bib connectors.list zotero.status zotero.sync zotero.chooseDir zotero.preview zotero.import"
       .split(" ")
       .sort(),
   );
@@ -318,6 +318,7 @@ test("backup works before the first reading mirror and excludes unrelated librar
     const dest = await backupLibrary({ ...paths, db });
     assert.equal(path.dirname(dest), paths.backups);
     assert.deepEqual(fs.readdirSync(dest).sort(), [
+      "manifest.json",
       "originals",
       "paperdesk.db",
     ]);

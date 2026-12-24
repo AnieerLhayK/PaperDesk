@@ -812,6 +812,8 @@ async function find(ai) {
     el.textContent = e.message;
   }
 }
+import {mountBackups} from "./backups.js";
+const backupPanel=mountBackups({$,esc,call,show,flash});
 function settings() {
   show(
     "settings",
@@ -835,7 +837,7 @@ function settings() {
       esc(state.lib) +
       '</p><div class="row">' +
       btn("reveal", "打开目录", "folder-open", "border") +
-      btn("backup", "备份", "archive", "border") +
+      btn("backup", "备份与恢复", "archive", "border") +
       btn("bib", "导出 BibTeX", "", "border") +
       "</div></div>",
   );
@@ -2171,11 +2173,8 @@ async function action(k, v) {
     case "reveal":
     case "bib":
       return call(k);
-    case "backup": {
-      const dest = await call("backup");
-      show("done", "备份已完成", "<p>" + esc(dest) + "</p>");
-      break;
-    }
+    case "backup":
+      return backupPanel();
     case "add":
     case "dir":
       if (importing) return flash("请等待当前导入完成");

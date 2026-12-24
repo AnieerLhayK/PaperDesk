@@ -1314,3 +1314,9 @@ dialog[open]:has(.zoteroModal){width:min(1320px,89vw);height:85vh;display:flex;f
 #paperMenu button,#paperMenu summary{padding:7px 12px;text-align:left;width:100%;justify-content:start;cursor:pointer;font-size:13px}
 #paperMenu details button{padding-left:26px;color:var(--accent)}
 #paperMenu button:hover,#paperMenu summary:hover{background:var(--soft)}
+
+dialog:has(#backupView){width:min(820px,90vw)}
+#backupView .row{gap:10px;margin:12px 0;flex-wrap:wrap}
+#backupView small,#backupNotice{overflow-wrap:anywhere}
+#history{max-height:29vh;overflow:auto}
+#restoreInfo{max-height:32vh;overflow:auto}
