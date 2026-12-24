@@ -1189,7 +1189,7 @@ dialog:has(#fullNoteForm) {
   stroke-width: 1.25;
 }
 .zoteroModal {
-  width: min(760px, 86vw);
+  width:100%;flex:1;min-height:0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1212,7 +1212,7 @@ dialog:has(#fullNoteForm) {
   flex: 1;
 }
 .zoteroList {
-  max-height: 46vh;
+  min-height:0;
   overflow: auto;
   display: flex;
   flex-direction: column;
@@ -1292,3 +1292,19 @@ dialog:has(#fullNoteForm) {
 }
 
 button.sourceTag::before {content:"Z · ";font-weight:bold}
+
+dialog[open]:has(.zoteroModal){width:min(1320px,89vw);height:85vh;display:flex;flex-direction:column;overflow:hidden;gap:8px;padding:20px}
+.zBody{display:grid;grid-template-columns:minmax(130px,21%) minmax(0,1fr);flex:1;min-height:0;gap:14px}
+.zoteroModal [hidden]{display:none!important}
+#zTree,#zSettings{overflow:auto;min-height:0}
+#zTree{border-right:1px solid var(--line);padding-right:8px}
+#zTree button{display:block;width:100%;text-align:left;overflow-wrap:anywhere}
+#zTree button.active{background:var(--soft);color:var(--accent)}
+#zSettings label{margin:6px 0}
+.zoteroModal .zoteroErr,.zoteroSummary{max-height:70px;overflow:auto}
+.zoteroToolbar input{min-width:0}
+.zoteroFoot,.zoteroHead,.zoteroToolbar{flex-wrap:wrap}
+.zoteroItem{flex-shrink:0}
+.zoteroTitleRow strong{min-width:0;flex:1}
+.zoteroTitleRow .zoteroBadge{flex-shrink:0}
+@media(max-width:1100px){dialog[open]:has(.zoteroModal){padding:14px}.zoteroModal{gap:6px}.zoteroModal button{font-size:12px;padding:5px 7px}}

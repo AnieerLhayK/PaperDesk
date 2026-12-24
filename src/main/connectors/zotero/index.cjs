@@ -81,6 +81,7 @@ function createZoteroConnector({
       schemaVersion: snapshot.schemaVersion,
       skippedHtmlCount: snapshot.skippedHtmlCount,
       skippedOtherCount: snapshot.skippedOtherCount,
+      tree:snapshot.collectionTree,
       items,
     };
   }

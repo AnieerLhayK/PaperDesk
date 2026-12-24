@@ -260,7 +260,13 @@ function connectorHandlers({ sync, connectors, zotero, dialog, win, prefs, save 
       save();
       return { canceled: false, status: zotero.status() };
     },
-    "zotero.preview": async () => zotero.preview(),
+    "zotero.preview": async (a={}) => {
+      const report=a.refresh ? await sync.check():sync?.report;
+      const preview=zotero.preview();
+      if(report?.sourceId===preview.sourceId)preview.report=report;
+      preview.rules=prefs.zoteroScopes?.[preview.sourceId]||{include:[],exclude:[]};
+      return preview;
+    },
     "zotero.import": async (a) => zotero.importSelected(a),
   };
 }

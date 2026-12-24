@@ -22,6 +22,7 @@ export function mountZotero({
     status: null,
     preview: null,
     sourceId: null,
+    category:"",statusFilter:"",review:false,scroll:0,
     query: "",
     selected: new Set(),
     copy: false,
@@ -31,7 +32,11 @@ export function mountZotero({
   };
 
   function filteredItems() {
-    const items = state.preview?.items || [];
+    const items=(state.preview?.items||[]).filter(x=>{
+      if(state.review)return state.selected.has(x.selectionId);
+      return (!state.statusFilter||x.importStatus===state.statusFilter)&&(!state.category||x.collections?.some(c=>c.ancestors?.some(k=>x.libraryId+":"+k===state.category)));
+    });
+    if(state.review)return items;
     const q = state.query.trim().toLowerCase();
     if (!q) return items;
     return items.filter((item) =>
@@ -61,20 +66,19 @@ export function mountZotero({
   function render() {
     const status = state.status;
     const preview = state.preview;
-    const items = filteredItems();
-    const selectable = items.filter((x) => x.available);
-    const selections = (preview?.items || [])
-      .filter((item) => item.available && state.selected.has(item.selectionId))
-      .map((item) => item.selectionId);
-    const chosenCount = selections.length;
-
+    const chosen=()=> (preview?.items||[]).filter(x=>x.available&&state.selected.has(x.selectionId)).map(x=>x.selectionId);
+    const chosenCount=chosen().length;
+    const tree=(preview?.tree||[]).slice().sort((x,y)=>x.path.localeCompare(y.path));
+    const changes=preview?.report?.changes||[];
+    const rules=preview?.rules||{include:[],exclude:[]};
+    const key=x=>x.libraryId+":"+x.key;
     const statusLine = !status
       ? "正在探测 Zotero 数据目录…"
       : status.ok
         ? `已连接（schema v${esc(status.schemaVersion ?? "未知")} · ${esc(status.pdfCount)} 份 PDF${status.skippedHtmlCount ? ` · 跳过 ${esc(status.skippedHtmlCount)} 份网页快照` : ""}）`
         : esc(status.error || "未能读取 Zotero 数据库");
 
-    const listHtml = !status
+    function rows(items){return !status
       ? '<div class="zoteroEmpty">正在读取附件…</div>'
       : !status.ok
         ? `<div class="zoteroEmpty" role="alert">${esc(status?.error || "请选择包含 zotero.sqlite 的 Zotero 数据目录")}</div>`
@@ -115,12 +119,16 @@ export function mountZotero({
               })
               .join("");
 
+    }
     show(
       "zotero",
       "从 Zotero 导入",
       `<div class="zoteroModal">
         <div class="row zoteroHead">
+          <strong id="zCount"></strong>
           <div class="space"></div>
+          <button id="zReview">查看已选</button>
+          <button id="zManage">同步范围与变化（${changes.length}）</button>
           <button type="button" id="zoteroChoose" ${state.busy ? "disabled" : ""}>选择目录</button>
           <button type="button" id="zoteroRefresh" ${state.busy ? "disabled" : ""}>刷新</button>
         </div>
@@ -132,12 +140,18 @@ export function mountZotero({
           status?.ok
             ? `<div class="row zoteroToolbar">
                 <input id="zoteroSearch" placeholder="按标题、作者、集合或标签筛选…" value="${esc(state.query)}" autocomplete="off" />
+                <select id="zStatus"><option value="">所有状态</option><option value="new">未导入</option><option value="imported">已导入</option><option value="missing">缺失</option><option value="trashed">回收站</option></select>
+                <button id="zAll">全选当前结果</button>
                 <button type="button" id="zoteroSelectNew" ${state.busy ? "disabled" : ""}>全选未导入</button>
                 <button type="button" id="zoteroClear" ${state.busy ? "disabled" : ""}>清空选择</button>
               </div>`
             : ""
         }
-        <div class="zoteroList">${listHtml}</div>
+        <div class="zBody">
+          <aside id="zTree"><button data-col="">全部分类</button>${tree.map(x=>'<button data-col="'+esc(key(x))+'" title="'+esc(x.path)+'">'+esc(x.path)+'</button>').join("")}</aside>
+          <div class="zoteroList"></div>
+        </div>
+        <section id="zSettings" hidden></section>
         ${state.summary ? `<div class="zoteroSummary">${esc(state.summary)}</div>` : ""}
         ${state.error ? `<div class="zoteroErr" role="alert">${esc(state.error)}</div>` : ""}
         <div class="row zoteroFoot">
@@ -165,45 +179,81 @@ export function mountZotero({
     const refreshBtn = m.querySelector("#zoteroRefresh");
     if (refreshBtn) {
       refreshBtn.onclick = () => {
-        if (!state.busy) return reload();
+        if (!state.busy) return reload(false,false,true);
       };
     }
-    const searchInput = m.querySelector("#zoteroSearch");
-    if (searchInput) {
-      searchInput.oninput = (e) => {
-        state.query = e.target.value;
-        render();
-        const next = $("modal").querySelector("#zoteroSearch");
-        if (next) {
-          next.focus();
-          next.setSelectionRange(next.value.length, next.value.length);
-        }
-      };
+    const el=id=>m.querySelector("#"+id);
+    const list=m.querySelector(".zoteroList");
+    function count(){
+      const ids=chosen(),visible=filteredItems().filter(x=>x.available&&state.selected.has(x.selectionId)).length;
+      el("zCount").textContent="已选 "+ids.length+" · 可见 "+visible+" · 隐藏 "+(ids.length-visible);
+      el("zoteroImportBtn").disabled=state.busy||!status?.ok||!ids.length;
+      if(!state.importing)el("zoteroImportBtn").textContent="导入所选（"+ids.length+"）";
     }
-    const selectNewBtn = m.querySelector("#zoteroSelectNew");
-    if (selectNewBtn) {
-      selectNewBtn.onclick = () => {
-        for (const item of selectable) {
-          if (item.importStatus === "new") state.selected.add(item.selectionId);
-        }
-        render();
-      };
+    function redraw(){
+      list.innerHTML=rows(filteredItems());
+      for(const b of m.querySelectorAll("[data-col]"))b.classList.toggle("active",b.dataset.col===state.category);
+      el("zReview").textContent=state.review?"返回筛选":"查看已选";
+      for(const id of ["zoteroSearch","zStatus","zAll","zoteroSelectNew"])if(el(id))el(id).disabled=state.busy||state.review;
+      count();
     }
-    const clearBtn = m.querySelector("#zoteroClear");
-    if (clearBtn) {
-      clearBtn.onclick = () => {
-        state.selected.clear();
-        render();
+    redraw();
+    list.onchange=e=>{
+      const k=e.target.dataset.zkey;
+      if(!k||state.busy)return;
+      if(e.target.checked)state.selected.add(k);else state.selected.delete(k);
+      if(state.review)redraw();else count();
+    };
+    if(el("zoteroSearch")){
+      el("zoteroSearch").oninput=e=>{state.query=e.target.value;redraw()};
+      el("zStatus").value=state.statusFilter;
+      el("zStatus").onchange=e=>{state.statusFilter=e.target.value;redraw()};
+      for(const id of ["zAll","zoteroSelectNew"])el(id).onclick=()=>{
+        for(const x of filteredItems())if(x.available&&(id==="zAll"||x.importStatus==="new"))state.selected.add(x.selectionId);
+        redraw();
       };
+      el("zoteroClear").onclick=()=>{state.selected.clear();state.review=false;redraw()};
     }
-    for (const box of m.querySelectorAll("input[data-zkey]")) {
-      box.onchange = (e) => {
-        const key = e.target.dataset.zkey;
-        if (e.target.checked) state.selected.add(key);
-        else state.selected.delete(key);
-        render();
+    el("zTree").onclick=e=>{
+      if(e.target.dataset.col===undefined||state.busy)return;
+      state.category=e.target.dataset.col;state.review=false;redraw();list.scrollTop=0;
+    };
+    el("zReview").onclick=()=>{
+      if(!state.review)state.scroll=list.scrollTop;
+      state.review=!state.review;redraw();list.scrollTop=state.review?0:state.scroll;
+    };
+    const panel=el("zSettings");
+    el("zManage").disabled=!preview||state.busy;
+    el("zManage").onclick=()=>{
+      panel.hidden=!panel.hidden;
+      for(const b of m.querySelectorAll(".zBody,.zoteroToolbar,.zoteroFoot"))b.hidden=!panel.hidden;
+      el("zManage").textContent=panel.hidden?"同步范围与变化":"返回导入";
+      if(panel.hidden)return;
+      panel.innerHTML='<h3>同步变化</h3>'+ (changes.map((x,j)=>'<p>'+esc(x.status+" · "+x.title)+(x.field?' · '+esc(x.field+"："+(x.local||"空")+" → "+x.value)+' <button data-keep="'+j+'">保留本地</button><button data-accept="'+j+'">采用 Zotero</button>':'')+'</p>').join("")||"没有待处理变化")+
+      '<h3>自动引用新增 PDF</h3><p>包含下级分类，排除分支优先。仅本地收录，不运行 AI。</p>'+
+      tree.map((x,j)=>'<label class="row"><select data-rule="'+j+'"><option value="">继承上级</option><option value="include" '+(rules.include.includes(key(x))?"selected":"")+'>自动收录</option><option value="exclude" '+(rules.exclude.includes(key(x))?"selected":"")+'>排除</option></select> '+esc(x.path)+'</label>').join("")+
+      '<p id="zPreview"></p><button id="zFuture">只同步今后新增</button><button id="zHistory" class="primary">补导已有并同步</button>';
+      function scope(){
+        const next={include:[],exclude:[]};
+        for(const select of panel.querySelectorAll("[data-rule]"))if(select.value)next[select.value].push(key(tree[+select.dataset.rule]));
+        const covered=(x,r)=>x.collections?.some(c=>c.ancestors.some(k=>r.include.includes(x.libraryId+":"+k))&&!c.ancestors.some(k=>r.exclude.includes(x.libraryId+":"+k)));
+        const added=preview.items.filter(x=>x.available&&covered(x,next)&&!covered(x,rules));
+        const pending=added.filter(x=>x.importStatus==="new").length;
+        el("zPreview").textContent="新增范围 · 可用 "+added.length+" · 已收录 "+(added.length-pending)+" · 待导入 "+pending;
+        return next;
+      }
+      panel.onchange=scope;scope();
+      panel.onclick=async e=>{
+        const b=e.target.closest("button");if(!b||state.busy)return;
+        const x=changes[b.dataset.keep??b.dataset.accept];
+        const args=x?{resolve:{...x,useSource:b.dataset.accept!==undefined}}:{rules:scope(),history:b.id==="zHistory"};
+        const gen=openGen;state.busy=true;
+        try{
+          await call("zotero.sync",{sourceId:preview.sourceId,...args});
+          if(active(gen))await reload();
+        }catch(err){if(active(gen)){state.error=err.message;state.busy=false;render()}}
       };
-    }
+    };
     const copyBox=m.querySelector("#zoteroCopy");
     if(copyBox)copyBox.onchange=()=>state.copy=copyBox.checked;
     const localBox = m.querySelector("#zoteroLocalOnly");
@@ -215,7 +265,8 @@ export function mountZotero({
     const importBtn = m.querySelector("#zoteroImportBtn");
     if (importBtn) {
       importBtn.onclick = async () => {
-        if (state.busy || !chosenCount) return;
+        const selections=chosen();
+        if (state.busy || !selections.length) return;
         const gen = ++openGen;
         state.importing = true;
         state.busy = true;
@@ -272,7 +323,7 @@ export function mountZotero({
     }
   }
 
-  async function reload(choose = false, keepSummary = false) {
+  async function reload(choose = false, keepSummary = false,refresh=false) {
     const gen = ++openGen;
     state.busy = true;
     if (!keepSummary) state.error = state.summary = "";
@@ -292,10 +343,10 @@ export function mountZotero({
       const status = await call("zotero.status");
       if (!active(gen)) return;
       state.status = status;
-      const preview = status.ok ? await call("zotero.preview") : null;
+      const preview = status.ok ? await call("zotero.preview",{refresh}) : null;
       if (!active(gen)) return;
       if (preview) {
-        if (preview.sourceId !== state.sourceId) state.selected.clear();
+        if (preview.sourceId !== state.sourceId){state.selected.clear();state.category=state.statusFilter="";state.review=false;}
         state.sourceId = preview.sourceId;
       }
       state.preview = preview;

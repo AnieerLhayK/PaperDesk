@@ -235,6 +235,15 @@ async function run() {
     assert.equal(await modal.locator(".zoteroItem").count(), 3);
     assert.equal(await modal.locator("img").count(), 0);
     assert.equal(await modal.getByText(title, { exact: true }).count(), 1);
+    assert.ok((await modal.boundingBox()).width>760,"宽弹窗");
+    await box(2).click();
+    await modal.locator("#zoteroSearch").fill("onerror");
+    assert.match(await modal.locator("#zCount").innerText(),/隐藏 1/);
+    await modal.locator("#zReview").click();
+    assert.ok(await box(2).isChecked());
+    await modal.locator("#zReview").click();
+    await modal.locator("#zoteroClear").click();
+    await modal.locator("#zoteroSearch").fill("");
     assert.ok(await box(3).isDisabled());
     assert.ok(await box(2).isEnabled());
     assert.ok(await modal.locator("#zoteroLocalOnly").isChecked());
