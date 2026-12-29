@@ -13,6 +13,7 @@ const { createIpcRegistry } = require("./ipc/registry.cjs");
 const { createConnectorLinks } = require("./storage/connector-links.cjs");
 const { createConnectorRegistry } = require("./connectors/registry.cjs");
 const { createZoteroConnector } = require("./connectors/zotero/index.cjs");
+const { createOnlineConnector } = require("./connectors/online/index.cjs");
 const { importPdfWithResult } = require("./services/import.cjs");
 
 const appRoot = path.resolve(__dirname, "../..");
@@ -186,6 +187,26 @@ async function open() {
       }),
   });
   connectors.register(zotero);
+  const online = createOnlineConnector({
+    stagingDir: path.join(cache, "online-staging"),
+    linkStore,
+    docs,
+    cat: library.cat,
+    importPdf: (opts) =>
+      importPdfWithResult({
+        askVersion,
+        ...opts,
+        pdfDir,
+        docs,
+        readPaper: papers.read,
+        folders: library.folders,
+        rollback: tasks.rollbackImport,
+        schedule: tasks.schedule,
+        save,
+        pump: tasks.pump,
+      }),
+  });
+  connectors.register(online);
   const sync = require("./connectors/zotero/sync.cjs").createSync({
     zotero,
     linkStore,
@@ -289,6 +310,7 @@ async function open() {
     refreshAuth: () => ai.status(cwd),
     connectors,
     zotero,
+    online,
   });
   const isAllowedSender = (sender) => !!win && sender === win.webContents;
   registry.attach(ipcMain, "desk", {

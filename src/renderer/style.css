@@ -1290,6 +1290,41 @@ dialog:has(#fullNoteForm) {
   font-size: 13px;
   cursor: pointer;
 }
+.onlineModal {
+  width: min(680px, 84vw);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.onlineInputRow {
+  gap: 8px;
+}
+.onlineInputRow input {
+  flex: 1;
+}
+.onlineCard {
+  padding: 12px;
+  border: 1px solid var(--line, #e2e2dd);
+  border-radius: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.onlineAbstract {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.85;
+}
+.onlineOpts {
+  gap: 12px;
+  align-items: center;
+  font-size: 13px;
+}
+.onlineOpts label {
+  gap: 8px;
+  align-items: center;
+}
 
 button.sourceTag::before {content:"Z · ";font-weight:bold}
 

@@ -3,6 +3,7 @@ const path = require("node:path");
 for (const suite of [
   "phase4",
   "unit",
+  "online",
   "zotero",
   "zotero-ui",
   "library-ui",

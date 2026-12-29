@@ -312,6 +312,7 @@ function connectorHandlers({
   sync,
   connectors,
   zotero,
+  online,
   dialog,
   win,
   prefs,
@@ -319,6 +320,8 @@ function connectorHandlers({
 }) {
   return {
     "connectors.list": async () => connectors.list(),
+    "online.resolve": async (a = {}) => online.resolve(a.input),
+    "online.import": async (a = {}) => online.importResolved(a),
     "zotero.sync": async (a) => sync.check(a),
     "zotero.status": async () => zotero.status(),
     "zotero.chooseDir": async () => {

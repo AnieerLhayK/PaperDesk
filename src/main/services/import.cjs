@@ -14,6 +14,7 @@ async function runImport({
   askVersion,
   previousId,
   copy = false,
+  keepSource = true,
   rollback,
   file,
   pdfDir,
@@ -103,15 +104,15 @@ async function runImport({
   }
   if (docs[item.id]) {
     const p = docs[item.id];
+    const shouldAddSource = Boolean(
+      keepSource && source && !p.sources?.includes(source.file),
+    );
     if (
       !p.trash &&
-      (revision ||
-        p.missing ||
-        linkPaper ||
-        (source && !p.sources?.includes(source.file)))
+      (revision || p.missing || linkPaper || shouldAddSource)
     ) {
       const next = { ...p, ...origin(p), ...revision, missing: false };
-      if (source)
+      if (shouldAddSource)
         next.sources = [...new Set([...(p.sources || []), source.file])];
       commit(next);
       Object.assign(p, next);
@@ -142,7 +143,7 @@ async function runImport({
   item.local = !!local;
   let created;
   if (source) {
-    item.sources = [source.file];
+    item.sources = keepSource ? [source.file] : [];
     item.owned = !!copy;
     if (copy) created = await publish(pdfDir, source);
   }

@@ -34,6 +34,7 @@ const icon = (n) => (n ? '<i data-lucide="' + n + '"></i>' : ""),
     "</button>";
 import { modelControls } from "./models.js";
 import { mountZotero } from "./connectors/zotero.js";
+import { mountOnlineImport } from "./connectors/online.js";
 const modelUI = modelControls({ $, call, esc, show, close, flash, btn });
 const zoteroUI = mountZotero({
   $,
@@ -43,6 +44,16 @@ const zoteroUI = mountZotero({
   close,
   flash,
   refreshLibrary: () => load(),
+});
+const onlineUI = mountOnlineImport({
+  $,
+  call,
+  esc,
+  show,
+  close,
+  flash,
+  refreshLibrary: () => load(),
+  getCategories: () => state?.prefs?.cats || [],
 });
 const statuses = ["未读", "在读", "已读"],
   views = [
@@ -2185,6 +2196,8 @@ async function action(k, v) {
       break;
     case "firstPage":
       return call("priorityPage", { id: p.id, page: p.page });
+    case "online":
+      return onlineUI.open();
     case "zotero":
       return zoteroUI.open();
     case "finder":
