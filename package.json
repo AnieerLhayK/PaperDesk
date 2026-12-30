@@ -1,7 +1,7 @@
 {
   "name": "paperdesk",
   "productName": "PaperDesk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "main": "src/main/index.cjs",
   "private": true,
   "scripts": {
