@@ -29,6 +29,8 @@ async function runImport({
   profile = "default",
   initialMeta = null,
 }) {
+  if (!keepSource && !copy)
+    throw Error("keepSource=false 需要同时启用 copy=true");
   const source = readPaper.source && (await readPaper.source(file));
   if (source && inside(pdfDir, source.file)) throw Error("请选择库外 PDF");
   const item =
@@ -107,15 +109,25 @@ async function runImport({
     const shouldAddSource = Boolean(
       keepSource && source && !p.sources?.includes(source.file),
     );
+    const shouldPromoteOwned = Boolean(copy && p.owned === false && source);
     if (
       !p.trash &&
-      (revision || p.missing || linkPaper || shouldAddSource)
+      (revision || p.missing || linkPaper || shouldAddSource || shouldPromoteOwned)
     ) {
-      const next = { ...p, ...origin(p), ...revision, missing: false };
-      if (shouldAddSource)
-        next.sources = [...new Set([...(p.sources || []), source.file])];
-      commit(next);
-      Object.assign(p, next);
+      let promoted;
+      if (shouldPromoteOwned) promoted = await publish(pdfDir, source);
+      try {
+        const next = { ...p, ...origin(p), ...revision, missing: false };
+        if (shouldPromoteOwned) next.owned = true;
+        if (shouldAddSource)
+          next.sources = [...new Set([...(p.sources || []), source.file])];
+        commit(next);
+        Object.assign(p, next);
+      } catch (err) {
+        if (promoted)
+          await require("node:fs").promises.rm(promoted, { force: true });
+        throw err;
+      }
     }
     return { status: p.trash ? "已在回收站" : "重复", paper: p, linked };
   }
